@@ -371,42 +371,114 @@ final class LiveList {
             AppLog.w("live tv: the list gives no guide");
             return;
         }
-        long t0 = SystemClock.elapsedRealtime();
-        Map<String, List<Channel>> wanted = new HashMap<>();
-        for (Category cat : categories) {
-            if (cat.kind == MOVIES || cat.kind == SERIES) continue;   // films and series have no programmes
-            for (Channel ch : cat.channels) {
-                for (String key : new String[] {ch.tvgId, ch.tvgName, ch.name}) {
-                    if (key.isEmpty()) continue;
-                    key = key.toLowerCase(Locale.ROOT);
-                    List<Channel> l = wanted.get(key);
-                    if (l == null) wanted.put(key, l = new ArrayList<>());
-                    if (!l.contains(ch)) l.add(ch);
-                }
-            }
-        }
-        long now = System.currentTimeMillis();
-        Map<Channel, String> found = new HashMap<>();
+        long t0 = SystemClock.elapsedRealtime(), now = System.currentTimeMillis();
+        // From the guide: the programme on now for each of its channel ids, and the id each of its names stands for.
+        Map<String, String> titles = new HashMap<>(), names = new HashMap<>(), bases = new HashMap<>();
         boolean any = false;
         for (String guide : guides) {
             try (InputStream in = LiveStore.open(guide, 30_000)) {
-                any |= readGuide(in, wanted, now, found);
+                any |= readGuide(in, now, titles, names, bases);
             } catch (Exception e) {
                 AppLog.w("live tv: guide not read (" + LiveStore.why(e) + ")");
             }
         }
+        if (!any) {
+            AppLog.w("live tv: no programme found in the guide");
+            return;
+        }
+        // Each channel's own match, and how sure it is: by its code (0), its exact name (1), its name without tags (2).
+        Map<Channel, String> own = new HashMap<>();
+        Map<Channel, Integer> rank = new HashMap<>();
+        Map<String, List<Channel>> sameChannel = new HashMap<>();   // "Telecine Action [FHD]", "[HD]"... -> one
+        for (Category cat : categories) {
+            if (cat.kind == MOVIES || cat.kind == SERIES) continue;   // films and series have no programmes
+            for (Channel ch : cat.channels) {
+                String b = base(ch.name);
+                if (!b.isEmpty()) {
+                    List<Channel> l = sameChannel.get(b);
+                    if (l == null) sameChannel.put(b, l = new ArrayList<>());
+                    l.add(ch);
+                }
+                String t = ch.tvgId.isEmpty() ? null : titles.get(ch.tvgId.toLowerCase(Locale.ROOT));
+                int r = 0;
+                if (t == null) {
+                    r = 1;
+                    t = byName(titles, names, ch.tvgName.toLowerCase(Locale.ROOT));
+                    if (t == null) t = byName(titles, names, ch.name.toLowerCase(Locale.ROOT));
+                }
+                if (t == null) {
+                    r = 2;
+                    t = byName(titles, bases, base(ch.tvgName));
+                    if (t == null) t = byName(titles, bases, b);
+                }
+                if (t != null) {
+                    own.put(ch, t);
+                    rank.put(ch, r);
+                }
+            }
+        }
+        // Versions of one channel show one programme: the surest match's (the most common among equally sure ones).
+        Map<Channel, String> found = new HashMap<>(own);
+        for (List<Channel> l : sameChannel.values()) {
+            int best = 3;
+            for (Channel ch : l) if (rank.containsKey(ch)) best = Math.min(best, rank.get(ch));
+            if (best == 3) continue;
+            Map<String, Integer> votes = new HashMap<>();
+            String pick = null;
+            for (Channel ch : l) {
+                if (!rank.containsKey(ch) || rank.get(ch) != best) continue;
+                String t = own.get(ch);
+                int v = votes.containsKey(t) ? votes.get(t) + 1 : 1;
+                votes.put(t, v);
+                if (pick == null || v > votes.get(pick)) pick = t;
+            }
+            for (Channel ch : l) found.put(ch, pick);
+        }
         AppLog.w("live tv: guide " + (guessedGuide ? "(Xtream's) " : "") + "read in " + (SystemClock.elapsedRealtime() - t0)
-                + " ms: " + found.size() + " of " + wanted.size() + " names with a programme now");
-        if (!any) return;
+                + " ms: " + titles.size() + " guide channels on now, " + own.size() + " of ours matched, " + found.size()
+                + " with versions");
         guideAt = now;
         for (Category cat : categories) for (Channel ch : cat.channels) ch.now = found.get(ch);
     }
 
-    private static boolean readGuide(InputStream in, Map<String, List<Channel>> wanted, long now, Map<Channel, String> found)
-            throws Exception {
+    private static String byName(Map<String, String> titles, Map<String, String> names, String name) {
+        if (name.isEmpty()) return null;
+        String id = names.get(name);
+        return id == null ? null : titles.get(id);
+    }
+
+    /** Words that only tell a version of a channel apart: its quality or its codec. */
+    private static final java.util.Set<String> TAGS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "fhd", "hd", "sd", "uhd", "4k", "8k", "fullhd", "hdr", "h265", "h264", "265", "264", "hevc", "1080p",
+            "720p", "1080", "720", "480p", "60fps", "50fps", "fps", "alt"));
+
+    /** "Telecine Action [FHD]" -> "telecine action": lower case, letters and digits only, the tags above left out. */
+    static String base(String name) {
+        StringBuilder out = new StringBuilder(), word = new StringBuilder();
+        String s = name.toLowerCase(Locale.ROOT);
+        for (int i = 0; i <= s.length(); i++) {
+            char c = i < s.length() ? s.charAt(i) : ' ';
+            if (Character.isLetterOrDigit(c)) {
+                word.append(c);
+                continue;
+            }
+            if (word.length() > 0 && !TAGS.contains(word.toString())) {
+                if (out.length() > 0) out.append(' ');
+                out.append(word);
+            }
+            word.setLength(0);
+        }
+        return out.toString();
+    }
+
+    /**
+     * Reads one XMLTV guide: the first title of the programme on now for each channel id (lower case), and the id
+     * each display name stands for, exact and without tags (the first one wins). True if a programme was found.
+     */
+    private static boolean readGuide(InputStream in, long now, Map<String, String> titles, Map<String, String> names,
+            Map<String, String> bases) throws Exception {
         XmlPullParser p = Xml.newPullParser();
         p.setInput(in, null);
-        Map<String, List<Channel>> byId = new HashMap<>();   // the guide's channel id -> ours
         String channelId = null, programmeFor = null;
         boolean read = false;
         for (int e = p.getEventType(); e != XmlPullParser.END_DOCUMENT; e = p.next()) {
@@ -414,20 +486,15 @@ final class LiveList {
             switch (p.getName()) {
                 case "channel": {
                     channelId = p.getAttributeValue(null, "id");
-                    if (channelId == null) break;
-                    List<Channel> l = wanted.get(channelId.toLowerCase(Locale.ROOT));
-                    if (l != null) byId.put(channelId, l);
+                    if (channelId != null) channelId = channelId.toLowerCase(Locale.ROOT);
                     break;
                 }
                 case "display-name": {
                     if (channelId == null) break;
                     String name = p.nextText().trim().toLowerCase(Locale.ROOT);
-                    List<Channel> l = wanted.get(name);
-                    if (l != null) {
-                        List<Channel> have = byId.get(channelId);
-                        if (have == null) byId.put(channelId, have = new ArrayList<>());
-                        for (Channel ch : l) if (!have.contains(ch)) have.add(ch);
-                    }
+                    if (!name.isEmpty() && !names.containsKey(name)) names.put(name, channelId);
+                    String b = base(name);
+                    if (!b.isEmpty() && !bases.containsKey(b)) bases.put(b, channelId);
                     break;
                 }
                 case "programme": {
@@ -436,16 +503,14 @@ final class LiveList {
                     String id = p.getAttributeValue(null, "channel");
                     if (id == null) break;
                     long start = time(p.getAttributeValue(null, "start")), stop = time(p.getAttributeValue(null, "stop"));
-                    if (start <= now && now < stop) programmeFor = id;
+                    if (start <= now && now < stop) programmeFor = id.toLowerCase(Locale.ROOT);
                     break;
                 }
                 case "title": {
                     if (programmeFor == null) break;
-                    List<Channel> l = byId.get(programmeFor);
-                    if (l == null) l = wanted.get(programmeFor.toLowerCase(Locale.ROOT));
                     String title = p.nextText().trim();
-                    if (l != null && !title.isEmpty()) {
-                        for (Channel ch : l) if (!found.containsKey(ch)) found.put(ch, title);
+                    if (!title.isEmpty() && !titles.containsKey(programmeFor)) {
+                        titles.put(programmeFor, title);
                         read = true;
                     }
                     programmeFor = null;   // the first title (the guide's main language)
