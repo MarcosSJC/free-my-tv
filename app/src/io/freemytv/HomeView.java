@@ -326,6 +326,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final long BURST_MS = 1500;
     private int w, h;
     private float k = 1;
+    // Today's games (this fork): a panel at the right of the clock (Games, ESPN's scoreboard).
+    private final Games games = Games.get();
+    private Paint gTitle, gStatus, gLeague, gTeam, gScore, gLogo, gDot;
+    private final RectF gamesCard = new RectF(), gLogoRect = new RectF();
+    private List<Games.Game> gShown = java.util.Collections.emptyList();
+    private String[] gHome = new String[0], gAway = new String[0], gScores = new String[0];
+    private String gHeading = "";
     private String clockText = "", dateText = "", weatherLine = "";
     /** "Off in 42 min" next to the round buttons while the sleep timer runs (Settings > Sleep Timer); "" otherwise. */
     private String sleepText = "";
@@ -708,6 +715,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (tvInputs != null) tvInputs.registerCallback(inputCallback, handler);
         startStatus();
         handler.postDelayed(tick, 15_000);
+        handler.post(gamesTick);
         playing.start();
         checkNotices();
         hiddenNow.retainAll(Prefs.watchHidden());   // Home Settings may have shown the hidden ones again
@@ -746,6 +754,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         closeMenu(true);
         Choreographer.getInstance().removeFrameCallback(this);
         handler.removeCallbacks(tick);
+        handler.removeCallbacks(gamesTick);
         handler.removeCallbacks(homeTick);
         handler.removeCallbacks(reloadSoon);
         handler.removeCallbacks(bars);
@@ -958,6 +967,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         rainPaint.setTextAlign(Paint.Align.RIGHT);
         cardDimRight = Ui.text(Ui.medium, 21 * k, 0x99FFFFFF);
         cardDimRight.setTextAlign(Paint.Align.RIGHT);
+        gTitle = Ui.text(Ui.semibold, 28 * k, L_DIM);
+        gStatus = Ui.numbers(Ui.semibold, 23 * k, L_DIM);
+        gLeague = Ui.text(Ui.medium, 19 * k, L_DIM);
+        gTeam = Ui.text(Ui.semibold, 26 * k, L_INK);
+        gScore = Ui.numbers(Ui.semibold, 30 * k, L_INK);
+        gScore.setTextAlign(Paint.Align.CENTER);
+        gLogo = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        gDot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        gDot.setColor(0xFFE0382E);
+        fitGames();
         bigTemp = Ui.numbers(Ui.light, 100 * k, 0xFFFFFFFF);
         hourPaint = Ui.numbers(Ui.medium, 22 * k, 0xADFFFFFF);
         hourPaint.setTextAlign(Paint.Align.CENTER);
@@ -4687,6 +4706,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (clockMode()) {
             titleRight = 0;
             drawClock(c);
+            drawGames(c);
             if (HomeData.coinCount() > 0 || playingTab != null) drawQuotes(c);
             return;
         }
@@ -4736,6 +4756,98 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private boolean picksOn() {
         return Recs.hasKey(getContext());
+    }
+
+    // MARK: - Today's games (this fork)
+
+    /** Every minute while a game is on (or about to start), else every 15; only while the clock shows. */
+    private final Runnable gamesTick = new Runnable() {
+        @Override public void run() {
+            handler.removeCallbacks(this);
+            if (!running) return;
+            if (clockMode()) games.refresh(() -> post(HomeView.this::gamesChanged));
+            handler.postDelayed(this, games.busyMinute() ? 60_000 : 15 * 60_000);
+        }
+    };
+
+    private void gamesChanged() {
+        fitGames();
+        heroDirty = true;
+        heroLayer.invalidate();
+    }
+
+    /** The games to draw and their names cut to fit, made when they change (never while drawing). */
+    private void fitGames() {
+        if (gTeam == null) return;
+        List<Games.Game> list = games.shown();
+        float cx = gamesCenter(), room = cx - 66 * k - (1000 + 236) * k, roomAway = CONTENT_R * k - 34 * k - (cx + 128 * k);
+        String[] home = new String[list.size()], away = new String[list.size()], scores = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            Games.Game g = list.get(i);
+            home[i] = fit(g.home, gTeam, room);
+            away[i] = fit(g.away, gTeam, roomAway);
+            boolean started = !"pre".equals(g.state) && !g.homeScore.isEmpty();
+            scores[i] = started ? g.homeScore + " – " + g.awayScore : "×";
+        }
+        gHome = home;
+        gAway = away;
+        gScores = scores;
+        gShown = list;
+        gHeading = games.today() ? Ui.tr("games|Today's games") : Ui.tr("games|Next games");
+    }
+
+    /** A name in its room: smaller is not an option here (one size per row), so the end goes. */
+    private static String fit(String name, Paint p, float room) {
+        if (p.measureText(name) <= room) return name;
+        TextPaint tp = new TextPaint(p);
+        return TextUtils.ellipsize(name, tp, room, TextUtils.TruncateAt.END).toString();
+    }
+
+    /** The x of the score column. */
+    private float gamesCenter() {
+        return (1000 + 500) * k;
+    }
+
+    /** The panel at the right of the clock: the time or state and the league, then home, crests and score, away. */
+    private void drawGames(Canvas c) {
+        List<Games.Game> list = gShown;
+        if (list.isEmpty() || gTitle == null) return;
+        int n = Math.min(list.size(), Math.min(gHome.length, gScores.length));
+        float left = 1000 * k, right = CONTENT_R * k, top = 262 * k, rowH = 70 * k;
+        gamesCard.set(left, top, right, top + (84 + n * 70 + 16) * k);
+        drawerCard(c, gamesCard);
+        int ink = tone(L_INK, WHITE), dim = tone(L_DIM, 0xB3FFFFFF);
+        gTitle.setColor(dim);
+        gLeague.setColor(dim);
+        gTeam.setColor(ink);
+        gScore.setColor(ink);
+        c.drawText(gHeading, left + 34 * k, top + 56 * k, gTitle);
+        float cx = gamesCenter(), logo = 40 * k;
+        for (int i = 0; i < n; i++) {
+            Games.Game g = list.get(i);
+            float y = top + 84 * k + i * rowH;
+            if (g.live()) {
+                gStatus.setColor(0xFFE0382E);
+                c.drawCircle(left + 40 * k, y + 18 * k, 6 * k, gDot);
+                c.drawText(g.status, left + 54 * k, y + 26 * k, gStatus);
+            } else {
+                gStatus.setColor(dim);
+                c.drawText(g.status, left + 34 * k, y + 26 * k, gStatus);
+            }
+            c.drawText(g.league, left + 34 * k, y + 54 * k, gLeague);
+            float base = y + 44 * k;
+            c.drawText(gHome[i], cx - 66 * k - gTeam.measureText(gHome[i]), base, gTeam);
+            if (g.homeLogo != null) {
+                gLogoRect.set(cx - 58 * k, y + 14 * k, cx - 58 * k + logo, y + 14 * k + logo);
+                c.drawBitmap(g.homeLogo, null, gLogoRect, gLogo);
+            }
+            c.drawText(gScores[i], cx + 30 * k, base + 1 * k, gScore);
+            if (g.awayLogo != null) {
+                gLogoRect.set(cx + 78 * k, y + 14 * k, cx + 78 * k + logo, y + 14 * k + logo);
+                c.drawBitmap(g.awayLogo, null, gLogoRect, gLogo);
+            }
+            c.drawText(gAway[i], cx + 128 * k, base, gTeam);
+        }
     }
 
     private void drawClock(Canvas c) {

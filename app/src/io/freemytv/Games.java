@@ -1,0 +1,297 @@
+package io.freemytv;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Today's games (this fork): Brazilian clubs' football games from ESPN's public scoreboard (site.api.espn.com, not an
+ * official API: if it changes, the panel just doesn't show). Brazil's leagues, and the South American cups only where a
+ * Brazilian club plays (Série A and B clubs). The week comes from each league's month every 3 hours; today's scores
+ * from today's page, every minute while a game is on. Nothing is sent but the league and the date.
+ */
+final class Games {
+    private static final String BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer/";
+    /** League id at ESPN, the name shown, and whether only games with a Brazilian club count. */
+    private static final String[][] LEAGUES = {
+        {"bra.1", "Brasileirão", ""},
+        {"bra.copa_do_brazil", "Copa do Brasil", ""},
+        {"bra.camp.paulista", "Paulistão", ""},
+        {"bra.camp.carioca", "Carioca", ""},
+        {"conmebol.libertadores", "Libertadores", "br"},
+        {"conmebol.sudamericana", "Sul-Americana", "br"},
+    };
+    static final int MAX = 6;
+    private static final long WEEK_MS = 7 * 24 * 3600_000L, WEEK_EVERY = 3 * 3600_000L, CLUBS_EVERY = 24 * 3600_000L;
+
+    static final class Game {
+        String id, league, home, away, homeScore = "", awayScore = "", state = "pre", type = "", detail = "";
+        String homeId, awayId, homeLogoUrl, awayLogoUrl;
+        long start;
+        /** Shown: the time or the state ("Intervalo", "67'", "Encerrado", "Amanhã, 21:30"). */
+        String status = "";
+        Bitmap homeLogo, awayLogo;
+
+        boolean live() {
+            return "in".equals(state);
+        }
+    }
+
+    private static Games instance;
+
+    static synchronized Games get() {
+        if (instance == null) instance = new Games();
+        return instance;
+    }
+
+    private volatile List<Game> shown = Collections.emptyList();
+    private volatile boolean today;
+    private final AtomicBoolean busy = new AtomicBoolean();
+    private final Map<String, Game> week = new HashMap<>();
+    private final Set<String> clubs = new HashSet<>();
+    private final Map<String, Bitmap> logos = new HashMap<>();
+    private long weekAt, clubsAt;
+
+    /** The games to show now (at most MAX), today's first; empty when there are none this week. */
+    List<Game> shown() {
+        return shown;
+    }
+
+    /** True when the list holds today's games ("Jogos de hoje"), else the next days' ("Próximos jogos"). */
+    boolean today() {
+        return today;
+    }
+
+    /** A game is on, or one starts within 10 minutes: refresh every minute instead of every 15. */
+    boolean busyMinute() {
+        long now = System.currentTimeMillis();
+        for (Game g : shown) if (g.live() || "pre".equals(g.state) && g.start - now < 10 * 60_000L && g.start > now - 3 * 3600_000L) return true;
+        return false;
+    }
+
+    /** Loads off the UI thread, then calls changed (on that thread) if the list changed. One load at a time. */
+    void refresh(Runnable changed) {
+        if (!busy.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            try {
+                if (load()) changed.run();
+            } catch (Throwable e) {   // never take the home screen down: :home's watchdog counts its crashes
+                AppLog.w("games: " + e.getClass().getSimpleName());
+            } finally {
+                busy.set(false);
+            }
+        }, "Games");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private boolean load() throws Exception {
+        long now = System.currentTimeMillis();
+        if (clubs.isEmpty() || now - clubsAt > CLUBS_EVERY) {
+            Set<String> got = new HashSet<>();
+            for (String l : new String[] {"bra.1", "bra.2"}) {
+                try {
+                    JSONArray teams = new JSONObject(fetch(BASE + l + "/teams")).getJSONArray("sports").getJSONObject(0)
+                            .getJSONArray("leagues").getJSONObject(0).getJSONArray("teams");
+                    for (int i = 0; i < teams.length(); i++) got.add(teams.getJSONObject(i).getJSONObject("team").optString("id"));
+                } catch (Exception e) {
+                    AppLog.w("games: clubs of " + l + " not read");
+                }
+            }
+            if (!got.isEmpty()) {
+                clubs.clear();
+                clubs.addAll(got);
+                clubsAt = now;
+            }
+        }
+        Calendar cal = Calendar.getInstance();
+        if (week.isEmpty() || now - weekAt > WEEK_EVERY) {
+            Map<String, Game> got = new HashMap<>();
+            Calendar end = (Calendar) cal.clone();
+            end.add(Calendar.DAY_OF_YEAR, 7);
+            List<String> months = new ArrayList<>();
+            months.add(new SimpleDateFormat("yyyyMM", Locale.ROOT).format(cal.getTime()));
+            String last = new SimpleDateFormat("yyyyMM", Locale.ROOT).format(end.getTime());
+            if (!months.contains(last)) months.add(last);
+            for (String[] l : LEAGUES) for (String m : months) read(l, m, got);
+            week.clear();
+            week.putAll(got);
+            weekAt = now;
+        }
+        // Today's page for the scores: small, and fresh at ESPN.
+        String day = new SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(cal.getTime());
+        for (String[] l : LEAGUES) read(l, day, week);
+        return pick(now);
+    }
+
+    /** One league's page for a date (yyyyMMdd) or a month (yyyyMM), into games by id. */
+    private void read(String[] league, String dates, Map<String, Game> into) {
+        JSONArray events;
+        try {
+            events = new JSONObject(fetch(BASE + league[0] + "/scoreboard?dates=" + dates)).optJSONArray("events");
+        } catch (Exception e) {
+            AppLog.w("games: " + league[0] + " not read");
+            return;
+        }
+        if (events == null) return;
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.ROOT);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        for (int i = 0; i < events.length(); i++) {
+            try {
+                JSONObject e = events.getJSONObject(i);
+                JSONObject comp = e.getJSONArray("competitions").getJSONObject(0);
+                JSONArray teams = comp.getJSONArray("competitors");
+                Game g = new Game();
+                g.id = e.getString("id");
+                g.league = league[1];
+                g.start = iso.parse(e.getString("date")).getTime();
+                JSONObject st = e.getJSONObject("status").getJSONObject("type");
+                g.state = st.optString("state", "pre");
+                g.type = st.optString("name", "");
+                g.detail = st.optString("shortDetail", "");
+                for (int t = 0; t < teams.length(); t++) {
+                    JSONObject side = teams.getJSONObject(t), team = side.getJSONObject("team");
+                    boolean home = "home".equals(side.optString("homeAway"));
+                    String name = team.optString("shortDisplayName", team.optString("displayName", "?"));
+                    if (home) {
+                        g.home = name;
+                        g.homeId = team.optString("id");
+                        g.homeScore = side.optString("score", "");
+                        g.homeLogoUrl = team.optString("logo", null);
+                    } else {
+                        g.away = name;
+                        g.awayId = team.optString("id");
+                        g.awayScore = side.optString("score", "");
+                        g.awayLogoUrl = team.optString("logo", null);
+                    }
+                }
+                if (g.home == null || g.away == null) continue;
+                if (!league[2].isEmpty() && !clubs.contains(g.homeId) && !clubs.contains(g.awayId)) continue;
+                into.put(g.id, g);
+            } catch (Exception ignored) {
+                // one odd game: skip it
+            }
+        }
+    }
+
+    /** Today's games (on, next, then over), then the next days' to fill MAX; their texts and logos. True if changed. */
+    private boolean pick(long now) {
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        long dayStart = c.getTimeInMillis(), dayEnd = dayStart + 24 * 3600_000L;
+        List<Game> todays = new ArrayList<>(), later = new ArrayList<>();
+        for (Game g : week.values()) {
+            if (g.start >= dayStart && g.start < dayEnd) todays.add(g);
+            else if (g.start >= dayEnd && g.start < dayStart + WEEK_MS && !"post".equals(g.state)) later.add(g);
+        }
+        Collections.sort(todays, (a, b) -> a.live() != b.live() ? (a.live() ? -1 : 1)
+                : "post".equals(a.state) != "post".equals(b.state) ? ("post".equals(a.state) ? 1 : -1)
+                : Long.compare(a.start, b.start));
+        Collections.sort(later, (a, b) -> Long.compare(a.start, b.start));
+        List<Game> list = new ArrayList<>(todays);
+        for (Game g : later) if (list.size() < MAX) list.add(g);
+        if (list.size() > MAX) list = new ArrayList<>(list.subList(0, MAX));
+        SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.getDefault());
+        SimpleDateFormat weekday = new SimpleDateFormat("EEE", Ui.locale());
+        StringBuilder key = new StringBuilder();
+        for (Game g : list) {
+            g.status = status(g, dayStart, hm, weekday);
+            g.homeLogo = logo(g.homeId, g.homeLogoUrl);
+            g.awayLogo = logo(g.awayId, g.awayLogoUrl);
+            key.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null);
+        }
+        StringBuilder was = new StringBuilder();
+        for (Game g : shown) {
+            was.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null);
+        }
+        boolean changed = !key.toString().equals(was.toString()) || today != !todays.isEmpty();
+        today = !todays.isEmpty();
+        shown = Collections.unmodifiableList(list);
+        return changed;
+    }
+
+    private static String status(Game g, long dayStart, SimpleDateFormat hm, SimpleDateFormat weekday) {
+        if (g.type.contains("POSTPONED")) return Ui.tr("games|Postponed");
+        if (g.type.contains("CANCELED")) return Ui.tr("games|Canceled");
+        if (g.live()) return g.type.contains("HALFTIME") || "HT".equals(g.detail) ? Ui.tr("games|Half time") : g.detail;
+        if ("post".equals(g.state)) return Ui.tr("games|Full time");
+        String time = hm.format(new Date(g.start));
+        long day = (g.start - dayStart) / (24 * 3600_000L);
+        if (day <= 0) return time;
+        if (day == 1) return Ui.trf("games|Tomorrow, {time}", "time", time);
+        return Ui.trf("games|{day}, {time}", "day", weekday.format(new Date(g.start)), "time", time);
+    }
+
+    /** A club's crest at 80 px (ESPN's resizer), kept for the process. */
+    private Bitmap logo(String id, String url) {
+        if (id == null || url == null || !url.startsWith("https://a.espncdn.com/")) return null;
+        synchronized (logos) {
+            if (logos.containsKey(id)) return logos.get(id);
+        }
+        Bitmap b = null;
+        try {
+            String path = url.substring("https://a.espncdn.com".length());
+            byte[] data = bytes("https://a.espncdn.com/combiner/i?img=" + path + "&h=80&w=80");
+            b = BitmapFactory.decodeByteArray(data, 0, data.length);
+        } catch (Exception | OutOfMemoryError e) {
+            // no crest: the name alone
+        }
+        synchronized (logos) {
+            logos.put(id, b);
+        }
+        return b;
+    }
+
+    private static String fetch(String url) throws IOException {
+        return new String(bytes(url), StandardCharsets.UTF_8);
+    }
+
+    /** https only, no redirects, 15 s, at most 2 MB. */
+    private static byte[] bytes(String url) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(15_000);
+            c.setReadTimeout(15_000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", "FreeMyTV");
+            if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[16 * 1024];
+                for (int n; (n = in.read(buf)) > 0; ) {
+                    out.write(buf, 0, n);
+                    if (out.size() > 2 * 1024 * 1024) throw new IOException("too large");
+                }
+                return out.toByteArray();
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+}
