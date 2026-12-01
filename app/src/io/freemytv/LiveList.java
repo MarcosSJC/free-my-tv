@@ -76,6 +76,19 @@ final class LiveList {
             }
         }
         File cache = new File(c.getCacheDir(), CACHE), cacheFor = new File(c.getCacheDir(), CACHE_FOR);
+        boolean sameList = cache.exists() && Integer.toHexString(url.hashCode()).equals(read(cacheFor));
+        // A new process (the app was updated, or Android closed it): the copy on disk while it's fresh, not a download.
+        if (!force && sameList && System.currentTimeMillis() - cache.lastModified() < FRESH_MS) {
+            LiveList list = parse(new FileInputStream(cache));
+            if (!list.categories.isEmpty()) {
+                synchronized (LiveList.class) {
+                    current = list;
+                    currentFor = url;
+                    loadedAt = cache.lastModified();
+                }
+                return list;
+            }
+        }
         LiveList list;
         try {
             File tmp = new File(c.getCacheDir(), CACHE + ".tmp");
@@ -91,7 +104,7 @@ final class LiveList {
             }
         } catch (IOException e) {
             // The server failed: the last list from the same address, if there is one.
-            if (!cache.exists() || !Integer.toHexString(url.hashCode()).equals(read(cacheFor))) throw e;
+            if (!sameList) throw e;
             list = parse(new FileInputStream(cache));
         }
         synchronized (LiveList.class) {

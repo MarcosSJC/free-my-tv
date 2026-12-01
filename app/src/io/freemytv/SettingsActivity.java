@@ -1197,8 +1197,7 @@ public class SettingsActivity extends Activity {
                 case SHELF_EDIT: {   // only to add it: one already among the buttons can still move or go
                     String key = shelfRows.get(pickScroll + i)[0];
                     if (editingInputs || !editingTop || shelfOrder.contains(key)) return null;
-                    return HomeApps.TOP_LIVE.equals(key) ? Capabilities.NEED_LIVE_TV
-                            : HomeApps.TOP_STORE.equals(key) ? Capabilities.NEED_APP_STORE : null;
+                    return HomeApps.TOP_STORE.equals(key) ? Capabilities.NEED_APP_STORE : null;
                 }
                 default:
                     return null;

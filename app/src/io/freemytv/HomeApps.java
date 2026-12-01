@@ -63,6 +63,8 @@ final class HomeApps {
     static final int RECENTS = 8;
     /** A Home Assistant entity in the drawer (HomeAssistant): OK calls its service, nothing opens. */
     static final int HOME_ASSISTANT = 9;
+    /** Live TV (this fork): the channel list's categories (LiveTvActivity), in place of the tuner's Live TV button. */
+    static final int LIVE_LIST = 10;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
     static final int TILE_W = 384, TILE_H = 216;
 
@@ -283,13 +285,8 @@ final class HomeApps {
     static List<Item> topButtons(Context c) {
         List<Item> items = new ArrayList<>();
         for (String key : topButtonKeys()) {
+            // This fork: the Live TV button opens the channel list (LIVE_LIST), not the tuner or an HDMI input.
             Item item = topButton(key);
-            Item box = TOP_LIVE.equals(key) && c != null ? liveButtonInput(c) : null;
-            if (box != null) {   // Home Settings > Live TV button: an HDMI input, under its own name
-                item = action(INPUT, TOP_LIVE, box.label, "live_tv");
-                item.inputId = box.inputId;
-                item.number = box.number;
-            }
             if (TOP_STORE.equals(key)) {
                 item.pkg = c == null ? null : storePackage(c);
                 if (item.pkg == null) continue;   // keep the saved choice, but no dead button on the home screen
@@ -318,7 +315,7 @@ final class HomeApps {
 
     private static Item topButton(String key) {
         switch (key) {
-            case TOP_LIVE: return action(LIVE_TV, TOP_LIVE, Ui.tr("light|Live TV"), "live_tv");
+            case TOP_LIVE: return action(LIVE_LIST, TOP_LIVE, Ui.tr("tab|Live TV"), "live_tv");
             case TOP_INPUTS: return action(INPUTS, TOP_INPUTS, Ui.tr("HDMI Inputs"), "hdmi");
             case TOP_RECENTS: return action(RECENTS, TOP_RECENTS, Ui.tr("Recent Apps"), "recents");
             case TOP_STORE: return action(APP, TOP_STORE, Ui.tr("App Store"), "store");
@@ -682,6 +679,9 @@ final class HomeApps {
                 break;
             case LIVE_TV:
                 intent = liveTv(a);
+                break;
+            case LIVE_LIST:
+                intent = new Intent(a, LiveTvActivity.class);
                 break;
             case INPUT:
                 if (HomeMode.AMAZON && fireInput(a, it)) return true;
