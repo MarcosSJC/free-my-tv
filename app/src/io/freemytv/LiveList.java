@@ -265,7 +265,39 @@ final class LiveList {
         }
         list.categories.addAll(byName.values());
         classify(list.categories);
+        gatherEvents(list.categories);
         return list;
+    }
+
+    /**
+     * This fork: HBO Max's live event feeds ("HBO Max 3 [HD]": football, mostly) gathered in one channels category of
+     * their own, "HBO Max", which LiveGroups puts with sports, wherever the list had them (with HBO's films, often).
+     */
+    private static void gatherEvents(List<Category> categories) {
+        Category events = null;
+        int at = -1;
+        for (int i = 0; i < categories.size(); i++) {
+            Category c = categories.get(i);
+            if (c.kind != LIVE) continue;
+            for (java.util.Iterator<Channel> it = c.channels.iterator(); it.hasNext(); ) {
+                Channel ch = it.next();
+                if (!eventFeed(ch.name)) continue;
+                if (events == null) {
+                    events = new Category("HBO Max");
+                    events.kind = LIVE;
+                    events.label = "HBO Max";
+                    at = i;
+                }
+                events.channels.add(ch);
+                it.remove();
+            }
+        }
+        if (events == null) return;
+        for (java.util.Iterator<Category> it = categories.iterator(); it.hasNext(); ) {
+            Category c = it.next();
+            if (c.kind == LIVE && c.channels.isEmpty()) it.remove();
+        }
+        categories.add(Math.min(at, categories.size()), events);
     }
 
     /**
@@ -438,7 +470,25 @@ final class LiveList {
                 + " ms: " + titles.size() + " guide channels on now, " + own.size() + " of ours matched, " + found.size()
                 + " with versions");
         guideAt = now;
-        for (Category cat : categories) for (Channel ch : cat.channels) ch.now = found.get(ch);
+        String events = Ui.tr("live|Live events");
+        for (Category cat : categories) {
+            for (Channel ch : cat.channels) {
+                String t = found.get(ch);
+                ch.now = t == null && eventFeed(ch.name) ? events : t;
+            }
+        }
+    }
+
+    /**
+     * "HBO Max 3 [HD]": a feed the server fills with the streaming service's live events (football, mostly), with no
+     * schedule in any guide: it says so instead of nothing.
+     */
+    private static boolean eventFeed(String name) {
+        String b = base(name);
+        if (!b.startsWith("hbo max ")) return false;
+        int i = 8;
+        while (i < b.length() && Character.isDigit(b.charAt(i))) i++;
+        return i > 8 && (i == b.length() || b.charAt(i) == ' ');
     }
 
     private static String byName(Map<String, String> titles, Map<String, String> names, String name) {

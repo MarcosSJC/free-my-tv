@@ -28,7 +28,7 @@ final class LiveGroups {
         {"esporte", "esportes", "jogos", "copinha", "copinhas", "estaduais", "formula", "f1", "goat", "dazn", "espn", "mls", "sporty", "sportynet",
             "nba", "nfl", "nhl", "premiere", "sportv", "combate", "ufc", "futebol", "tenis", "eventos", "ppv",
             "campeonato", "brasileirao", "libertadores", "champions", "fifa", "motorsport", "golf", "lutas",
-            "apple tv", "disney", "amazon", "prime video", "paramount"},
+            "apple tv", "disney", "amazon", "prime video", "paramount", "hbo max"},
         {"filmes", "legendados", "hbo", "telecine"},
         {},
         {"a fazenda", "variedades", "documentario", "documentarios", "art & music"},
