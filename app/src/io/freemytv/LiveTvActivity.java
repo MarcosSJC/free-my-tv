@@ -34,6 +34,8 @@ public class LiveTvActivity extends Activity {
     // In Channels: the group open (LiveGroups.NAMES), or -1 for the groups and the categories outside them. A group's
     // card is in `shown` as -(group + 1); a category as its index.
     private int group = -1, groupAt;
+    private static final int[] FILTER_ICONS = {R.drawable.live_channels, R.drawable.live_movies, R.drawable.live_series,
+            R.drawable.live_other};
     private final int[] groupSize = new int[LiveGroups.NAMES.length];
     private String totals = "";
 
@@ -69,6 +71,13 @@ public class LiveTvActivity extends Activity {
                 paintFilters();
             });
             f.setOnClickListener(v -> grid.requestFocus());
+            // An icon before the name, tinted with it (paintFilters).
+            android.graphics.drawable.Drawable icon = getDrawable(FILTER_ICONS[i]).mutate();
+            int side = LiveUi.dp(this, 20);
+            icon.setBounds(0, 0, side, side);
+            f.setCompoundDrawables(icon, null, null, null);
+            f.setCompoundDrawablePadding(LiveUi.dp(this, 8));
+            f.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.rightMargin = LiveUi.dp(this, 8);
@@ -163,7 +172,7 @@ public class LiveTvActivity extends Activity {
                 + Ui.plural("plural|one:{n} channel|other:{n} channels", channels);
         subtitle.setText(totals);
         int[] count = new int[LiveList.KINDS];
-        for (LiveList.Category c : l.categories) count[c.kind]++;
+        for (LiveList.Category c : l.categories) if (!skip(c)) count[c.kind]++;
         String[] names = {Ui.tr("live|Channels"), Ui.tr("Movies"), Ui.tr("live|Series"), Ui.tr("live|Other")};
         for (int i = 0; i < filters.length; i++) filters[i].setText(names[i] + "  " + count[i]);
         if (count[filter] == 0) {   // nothing of that kind in this list: the first kind it has
@@ -173,6 +182,11 @@ public class LiveTvActivity extends Activity {
         fill();
         if (was > 0 && was < shown.size()) grid.setSelection(was);
         grid.requestFocus();
+    }
+
+    /** A category left out: Channels' 4K (LiveGroups.HIDDEN). */
+    private static boolean skip(LiveList.Category c) {
+        return c.kind == LiveList.LIVE && LiveGroups.hidden(c.label);
     }
 
     /** Shows the categories of one kind (the filter focused at the top), and remembers it for next time. */
@@ -190,7 +204,7 @@ public class LiveTvActivity extends Activity {
         java.util.List<Integer> loose = new java.util.ArrayList<>();
         for (int i = 0; i < list.categories.size(); i++) {
             LiveList.Category c = list.categories.get(i);
-            if (c.kind != filter) continue;
+            if (c.kind != filter || skip(c)) continue;
             int g = filter == LiveList.LIVE ? LiveGroups.of(c.label) : -1;
             if (g >= 0) groupSize[g]++;
             if (group >= 0 ? g == group : g < 0) loose.add(i);
@@ -214,7 +228,10 @@ public class LiveTvActivity extends Activity {
             boolean focused = f.isFocused(), chosen = i == filter;
             ((android.graphics.drawable.GradientDrawable) f.getBackground())
                     .setColor(focused ? LiveUi.CARD_FOCUS : chosen ? LiveUi.ACCENT : 0);
-            f.setTextColor(focused ? LiveUi.INK_ON_FOCUS : chosen ? LiveUi.INK : LiveUi.DIM);
+            int ink = focused ? LiveUi.INK_ON_FOCUS : chosen ? LiveUi.INK : LiveUi.DIM;
+            f.setTextColor(ink);
+            android.graphics.drawable.Drawable icon = f.getCompoundDrawables()[0];
+            if (icon != null) icon.setTint(ink);
         }
     }
 

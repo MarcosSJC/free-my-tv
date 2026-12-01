@@ -34,6 +34,17 @@ final class LiveGroups {
         {"a fazenda", "variedades", "documentario", "documentarios", "art & music"},
     };
 
+    /** Channels categories left out altogether (their channels too): lower case, without accents. */
+    private static final String[] HIDDEN = {"4k"};
+
+    /** A Channels category not to show. */
+    static boolean hidden(String label) {
+        String n = Normalizer.normalize(label, Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT).trim();
+        for (String h : HIDDEN) if (n.equals(h)) return true;
+        return false;
+    }
+
     /** The group a Channels category belongs to (its index in NAMES), or -1. */
     static int of(String label) {
         String n = Normalizer.normalize(label, Normalizer.Form.NFD).replaceAll("\\p{M}", "")
