@@ -17,3 +17,6 @@ __pycache__/
 # macOS
 .DS_Store
 tools/.i18n-cache.json
+
+# Live TV: the libraries tools/fetch-libs.sh fetches
+libs/

@@ -139,6 +139,35 @@
             android:screenOrientation="landscape"
             android:theme="@style/FreeMyTV.QuickSettings" />
 
+        <!-- Live TV (this fork): the list's categories, a category's channels and the player, in their own process (:live)
+             so a stream or a large list never takes the home screen down. Also an app on the shelf and in All Apps. -->
+        <activity
+            android:name=".LiveTvActivity"
+            android:process=":live"
+            android:exported="true"
+            android:label="@string/live_tv"
+            android:banner="@drawable/banner"
+            android:screenOrientation="landscape"
+            android:theme="@style/FreeMyTV.Home">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".LiveChannelsActivity"
+            android:process=":live"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@style/FreeMyTV.Home" />
+        <activity
+            android:name=".LivePlayerActivity"
+            android:process=":live"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
+            android:theme="@style/FreeMyTV.Home" />
+
         <!-- The home screen. Its own process (:home): if it ever crashes, the safety net in the main process still
              works. It only becomes the TV's home screen in Free My TV mode (cmd package set-home-activity). -->
         <activity

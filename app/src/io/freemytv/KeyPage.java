@@ -54,13 +54,20 @@ final class KeyPage {
     private final String path;
     private final Listener listener;
     private final boolean watchmode;   // the Watchmode key's page, else TMDB's
+    private final boolean live;   // the Live TV list's page (an M3U address): the listener tells it apart
     private final AtomicBoolean taken = new AtomicBoolean();      // a key came: the one this page takes
     private final AtomicInteger answering = new AtomicInteger();   // connections being answered
     private volatile boolean closed;
 
     KeyPage(InetAddress lan, boolean watchmode, Listener listener) throws IOException {
+        this(lan, watchmode, false, listener);
+    }
+
+    /** live: the page takes the Live TV list's address (M3U) instead of a key. */
+    KeyPage(InetAddress lan, boolean watchmode, boolean live, Listener listener) throws IOException {
         this.listener = listener;
-        this.watchmode = watchmode;
+        this.watchmode = watchmode && !live;
+        this.live = live;
         byte[] random = new byte[12];
         new SecureRandom().nextBytes(random);
         path = "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(random);
@@ -259,6 +266,10 @@ final class KeyPage {
     /** How to get a key, then the field to paste it in. */
     private byte[] form() {
         StringBuilder b = top();
+        if (live) {
+            b.append("<p>").append(esc(Ui.tr("Paste the address of your channel list (M3U). It stays on your TV."))).append("</p>");
+            return bottom(keyField(b, Ui.tr("Live TV list")));
+        }
         if (watchmode) {
             b.append("<p>").append(esc(Ui.tr("The key makes a pick open the title's page in its app, where the app allows it.")))
                     .append("</p><p>").append(esc(Ui.tr("Free, and it takes two minutes:"))).append("</p><ol><li>")
@@ -308,7 +319,7 @@ final class KeyPage {
                 .append("border-radius:12px;background:#f5f5f7;color:#1c1c1e;font:600 17px system-ui,sans-serif;text-align:center;")
                 .append("text-decoration:none}.b{background:#3a3a3c;color:#f5f5f7}.s{color:#98989d;font-size:15px}")
                 .append(".ok{color:#7ee08a;font-size:20px}.no{color:#ffc266;font-size:20px}</style>")
-                .append("<h1>").append(esc(watchmode ? Ui.tr("Watchmode key") : Ui.tr("TMDB key"))).append(" · Free My TV</h1>");
+                .append("<h1>").append(esc(live ? Ui.tr("Live TV list") : watchmode ? Ui.tr("Watchmode key") : Ui.tr("TMDB key"))).append(" · Free My TV</h1>");
     }
 
     private static byte[] bottom(StringBuilder b) {

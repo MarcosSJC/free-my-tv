@@ -195,6 +195,7 @@ public class SettingsActivity extends Activity {
         // never while drawing.
         private KeyPage keyPage;
         private boolean keyWatchmode;   // the screen is the Watchmode key's, else TMDB's
+        private boolean keyLive;   // the screen is the Live TV list's (an M3U address, LiveStore)
         private Bitmap keyQr;
         private boolean keyChecking;
         private int[] keyRowIds = new int[0];
@@ -1031,6 +1032,7 @@ public class SettingsActivity extends Activity {
             if (dollar()) l.add(Ui.tr("Dollar"));
             l.add(Ui.tr("TMDB key"));
             l.add(Ui.tr("Watchmode key"));
+            l.add(Ui.tr("Live TV list"));
             l.add(Ui.tr("Updates"));
             return l.toArray(new String[0]);
         }
@@ -1041,10 +1043,14 @@ public class SettingsActivity extends Activity {
         }
 
         private int keyRow() {
-            return updatesRow() - 2;
+            return updatesRow() - 3;
         }
 
         private int watchmodeRow() {
+            return updatesRow() - 2;
+        }
+
+        private int liveListRow() {
             return updatesRow() - 1;
         }
 
@@ -1136,9 +1142,10 @@ public class SettingsActivity extends Activity {
             if (HOME_ROW >= 0) v[HOME_ROW] = onOff(HomeAssistant.on(getContext()));
             v[QUOTES_ROW] = onOff(Prefs.quotes());
             // No quotes widget, nowhere to show prices: the coins read as off (and stay locked) until it is back on.
-            for (int i = COIN_ROWS; i < v.length - 3; i++) v[i] = onOff(Prefs.quotes() && Prefs.coin(i - COIN_ROWS));
-            v[v.length - 3] = keyValue(Recs.key());
-            v[v.length - 2] = keyValue(Recs.watchmodeKey());
+            for (int i = COIN_ROWS; i < v.length - 4; i++) v[i] = onOff(Prefs.quotes() && Prefs.coin(i - COIN_ROWS));
+            v[v.length - 4] = keyValue(Recs.key());
+            v[v.length - 3] = keyValue(Recs.watchmodeKey());
+            v[v.length - 2] = LiveStore.describe(getContext());
             v[v.length - 1] = updatesValue();
             return v;
         }
@@ -1615,11 +1622,34 @@ public class SettingsActivity extends Activity {
         private static final int K_NEW = 0, K_TYPE = 1, K_REMOVE = 2;
         private static final float QR_SIDE = 300;
 
-        private static String keyLabel(int id) {
-            return id == K_NEW ? Ui.tr("New code") : id == K_TYPE ? Ui.tr("Type it with the remote") : Ui.tr("Remove the key");
+        private String keyLabel(int id) {
+            return id == K_NEW ? Ui.tr("New code") : id == K_TYPE ? Ui.tr("Type it with the remote")
+                    : keyLive ? Ui.tr("Remove the list") : Ui.tr("Remove the key");
+        }
+
+        /** The Live TV list's screen: the key screen, taking an M3U address (from a phone, or typed). */
+        private void openLiveListScreen() {
+            keyLive = true;
+            keyWatchmode = false;
+            screen = TMDB_KEY;
+            pickScroll = 0;
+            focus = 0;
+            keyStatus = null;
+            keyRowIds = new int[0];
+            String steps = "1. " + Ui.tr("Scan this code with your phone.")
+                    + "\n2. " + Ui.tr("Paste the address of your channel list (M3U) there.")
+                    + "\n3. " + Ui.tr("Then open the Live TV tab on the home screen.");
+            int width = Math.round((LIST_R - LIST_X - 60 - QR_SIDE - 40) * k);
+            keySteps = StaticLayout.Builder.obtain(steps, 0, steps.length(), notice, width).setLineSpacing(6 * k, 1).build();
+            String purpose = Ui.tr("The list brings the Live TV tab: its categories, then their channels. The address stays on this TV.");
+            keyPurpose = StaticLayout.Builder.obtain(purpose, 0, purpose.length(), notice, Math.round((LIST_R - LIST_X - 60) * k))
+                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
+            keyHelp = purpose + " " + steps.replace('\n', ' ');
+            startKeyPage();
         }
 
         private void openKeyScreen(boolean watchmode) {
+            keyLive = false;
             keyWatchmode = watchmode;
             screen = TMDB_KEY;
             pickScroll = 0;
@@ -1646,7 +1676,7 @@ public class SettingsActivity extends Activity {
 
         private void closeKeyScreen() {
             stopKeyPage();
-            showSettingsRow(keyWatchmode ? watchmodeRow() : keyRow());
+            showSettingsRow(keyLive ? liveListRow() : keyWatchmode ? watchmodeRow() : keyRow());
         }
 
         /**
@@ -1668,7 +1698,7 @@ public class SettingsActivity extends Activity {
                 setKeyStatus(Ui.tr("The TV isn't on a network: connect it, or type the key."), true);
             } else {
                 try {
-                    keyPage = new KeyPage(lan, keyWatchmode, keyListener);
+                    keyPage = new KeyPage(lan, keyWatchmode, keyLive, keyListener);
                     keyQr = qrBitmap(Qr.encode(keyPage.url));
                     // While the code waits (5 minutes at most), the TV's screensaver doesn't cover it.
                     activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -1703,13 +1733,14 @@ public class SettingsActivity extends Activity {
             @Override public void checking() {
                 handler.post(() -> {
                     keyChecking = true;
-                    setKeyStatus(keyWatchmode ? Ui.tr("Checking the key with Watchmode…") : Ui.tr("Checking the key with TMDB…"), false);
+                    setKeyStatus(keyLive ? Ui.tr("Checking the list…") : keyWatchmode ? Ui.tr("Checking the key with Watchmode…")
+                            : Ui.tr("Checking the key with TMDB…"), false);
                     keyRowsChanged();
                 });
             }
 
             @Override public String accept(String key, boolean watchmode) {
-                return watchmode ? saveWatchmodeKey(key) : saveKey(key);
+                return keyLive ? saveLiveList(key) : watchmode ? saveWatchmodeKey(key) : saveKey(key);
             }
 
             @Override public void closed(KeyPage page, boolean expired) {
@@ -1740,11 +1771,30 @@ public class SettingsActivity extends Activity {
             return why;
         }
 
+        /** Off the UI thread: checks that the address answers with an M3U list, and saves it. Null when saved, else why not. */
+        private String saveLiveList(String pasted) {
+            String why = LiveStore.check(pasted);
+            if (why == null) LiveStore.save(getContext(), pasted.trim());
+            handler.post(() -> {
+                keyChecking = false;
+                if (keyLive) {
+                    if (why == null) {
+                        stopKeyPage();
+                        setKeyStatus(Ui.tr("Saved. Open the Live TV tab on the home screen."), false);
+                    } else {
+                        setKeyStatus(why, true);
+                    }
+                }
+                keyRowsChanged();
+            });
+            return why;
+        }
+
         private void keyChecked(String why, boolean watchmode, String saved) {
             handler.post(() -> {
                 keyChecking = false;
                 if (why == null) Recs.get(getContext()).refreshIfStale();
-                if (watchmode == keyWatchmode) {   // not if the other key's screen opened meanwhile
+                if (watchmode == keyWatchmode && !keyLive) {   // not if the other key's screen opened meanwhile
                     if (why == null) {
                         stopKeyPage();   // typed: the phone's page has nothing left to do
                         setKeyStatus(saved, false);
@@ -1763,7 +1813,7 @@ public class SettingsActivity extends Activity {
             int n = 0;
             if (keyPage == null && !keyChecking) ids[n++] = K_NEW;
             ids[n++] = K_TYPE;
-            if (!(keyWatchmode ? Prefs.watchmodeKey() : Prefs.tmdbKey()).isEmpty()) ids[n++] = K_REMOVE;
+            if (keyLive ? LiveStore.has(getContext()) : !(keyWatchmode ? Prefs.watchmodeKey() : Prefs.tmdbKey()).isEmpty()) ids[n++] = K_REMOVE;
             boolean added = n > 0 && ids[0] == K_NEW && (keyRowIds.length == 0 || keyRowIds[0] != K_NEW);
             keyRowIds = java.util.Arrays.copyOf(ids, n);
             if (screen != TMDB_KEY) return;
@@ -1796,12 +1846,12 @@ public class SettingsActivity extends Activity {
             if (keyChecking) return;
             EditText field = new EditText(activity);
             field.setSingleLine(true);
-            field.setHint(keyWatchmode ? Ui.tr("Watchmode key") : Ui.tr("API Read Access Token or API Key"));
+            field.setHint(keyLive ? "https://…" : keyWatchmode ? Ui.tr("Watchmode key") : Ui.tr("API Read Access Token or API Key"));
             field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             field.setImeOptions(EditorInfo.IME_ACTION_DONE);
             AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(keyWatchmode ? Ui.tr("Watchmode key") : Ui.tr("TMDB key"))
+                    .setTitle(keyLive ? Ui.tr("Live TV list") : keyWatchmode ? Ui.tr("Watchmode key") : Ui.tr("TMDB key"))
                     .setView(field)
                     .setPositiveButton(Ui.tr("Save"), (d, which) -> typedKey(field.getText().toString()))
                     .setNegativeButton(Ui.tr("Cancel"), null)
@@ -1817,11 +1867,13 @@ public class SettingsActivity extends Activity {
         private void typedKey(String text) {
             if (text.trim().isEmpty() || keyChecking) return;
             keyChecking = true;
-            boolean watchmode = keyWatchmode;
-            setKeyStatus(watchmode ? Ui.tr("Checking the key with Watchmode…") : Ui.tr("Checking the key with TMDB…"), false);
+            boolean watchmode = keyWatchmode, live = keyLive;
+            setKeyStatus(live ? Ui.tr("Checking the list…") : watchmode ? Ui.tr("Checking the key with Watchmode…")
+                    : Ui.tr("Checking the key with TMDB…"), false);
             keyRowsChanged();
             new Thread(() -> {
-                if (watchmode) saveWatchmodeKey(text);
+                if (live) saveLiveList(text);
+                else if (watchmode) saveWatchmodeKey(text);
                 else saveKey(text);
             }, "Key").start();
         }
@@ -1829,9 +1881,10 @@ public class SettingsActivity extends Activity {
         /** Asks, then forgets the key given on the TV (one built in from config.properties is used again). */
         private void askRemoveKey() {
             AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(keyWatchmode ? Ui.tr("Remove the Watchmode key?") : Ui.tr("Remove the TMDB key?"))
+                    .setTitle(keyLive ? Ui.tr("Remove the Live TV list?") : keyWatchmode ? Ui.tr("Remove the Watchmode key?") : Ui.tr("Remove the TMDB key?"))
                     .setPositiveButton(Ui.tr("Remove"), (d, which) -> {
-                        if (keyWatchmode) Prefs.setWatchmodeKey("");
+                        if (keyLive) LiveStore.save(getContext(), "");
+                        else if (keyWatchmode) Prefs.setWatchmodeKey("");
                         else Prefs.setTmdbKey("");
                         keyStatus = null;   // the row and Home Settings say it
                         keyRowsChanged();
@@ -1845,7 +1898,7 @@ public class SettingsActivity extends Activity {
         /** The rows, the code with the steps beside it, the address under it for a phone without a camera, and the status. */
         private void drawKey(Canvas c) {
             float x = LIST_X * k + 30 * k, pitch = LIST_ROW_H + LIST_ROW_GAP;
-            c.drawText(keyWatchmode ? Ui.tr("Watchmode key") : Ui.tr("TMDB key"), x, (LIST_TOP - 24) * k, keyHeading);
+            c.drawText(keyLive ? Ui.tr("Live TV list") : keyWatchmode ? Ui.tr("Watchmode key") : Ui.tr("TMDB key"), x, (LIST_TOP - 24) * k, keyHeading);
             int rows = rowCount();
             for (int i = 0; i < rows; i++) {
                 float y = (LIST_TOP + 20 + i * pitch) * k;
@@ -2455,7 +2508,7 @@ public class SettingsActivity extends Activity {
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
                     : screen == HOME_SETTINGS && from + focus == POWER_ON_ROW && unavailable(focus) == null
                     ? Ui.tr("Only after a full start, not from standby.")
-                    : screen == HOME_SETTINGS && (from + focus == keyRow() || from + focus == watchmodeRow()) ? Ui.tr("OK: send it from your phone, or type it.")
+                    : screen == HOME_SETTINGS && (from + focus == keyRow() || from + focus == watchmodeRow() || from + focus == liveListRow()) ? Ui.tr("OK: send it from your phone, or type it.")
                     : screen == HOME_SETTINGS && from + focus == updatesRow() ? (Updates.ready(updates, installed)
                     ? Ui.tr("OK installs it; Android asks first.") : Ui.tr("OK checks for a new version."))
                     : Ui.tr("OK or the arrows change the value.")), LIST_X * k + 30 * k, hy, hint);
@@ -2539,6 +2592,8 @@ public class SettingsActivity extends Activity {
             } else if (screen == HOME_SETTINGS && pickScroll + focus == updatesRow()) {
                 updateNow();
                 return;
+            } else if (screen == HOME_SETTINGS && pickScroll + focus == liveListRow()) {
+                openLiveListScreen();
             } else if (screen == HOME_SETTINGS && (pickScroll + focus == keyRow() || pickScroll + focus == watchmodeRow())) {
                 openKeyScreen(pickScroll + focus == watchmodeRow());
             } else if (screen == TMDB_KEY) {
