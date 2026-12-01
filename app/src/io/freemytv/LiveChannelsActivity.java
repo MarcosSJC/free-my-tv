@@ -49,13 +49,14 @@ public class LiveChannelsActivity extends Activity {
         column.addView(title);
         subtitle = LiveUi.text(this, 18, LiveUi.DIM, false);
         column.addView(subtitle);
+        LiveUi.header(this, column, title, subtitle);
         grid = new GridView(this);
-        grid.setNumColumns(5);
+        grid.setNumColumns(8);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        int gap = LiveUi.dp(this, 22);
+        int gap = LiveUi.dp(this, 12);
         grid.setHorizontalSpacing(gap);
         grid.setVerticalSpacing(gap);
-        grid.setPadding(LiveUi.dp(this, 16), LiveUi.dp(this, 24), LiveUi.dp(this, 16), LiveUi.dp(this, 32));
+        grid.setPadding(LiveUi.dp(this, 10), LiveUi.dp(this, 14), LiveUi.dp(this, 10), LiveUi.dp(this, 24));
         grid.setClipToPadding(false);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
         LiveGrid.wire(grid);
@@ -108,7 +109,7 @@ public class LiveChannelsActivity extends Activity {
         }
         LiveList.Category c = list.categories.get(category);
         channels = c.channels;
-        title.setText(c.name);
+        title.setText(c.label);
         subtitle.setText(Ui.plural("plural|one:{n} channel|other:{n} channels", channels.size())
                 + "  ·  " + Ui.tr("OK: watch · hold OK: open in VLC"));
         adapter = new Channels();
@@ -168,26 +169,27 @@ public class LiveChannelsActivity extends Activity {
             if (card == null) {
                 card = new LinearLayout(LiveChannelsActivity.this);
                 card.setOrientation(LinearLayout.VERTICAL);
-                int p = LiveUi.dp(LiveChannelsActivity.this, 14);
+                int p = LiveUi.dp(LiveChannelsActivity.this, 8);
                 card.setPadding(p, p, p, p);
-                card.setBackground(LiveUi.round(LiveUi.CARD, LiveUi.dp(LiveChannelsActivity.this, 18)));
+                card.setBackground(LiveUi.round(LiveUi.CARD, LiveUi.dp(LiveChannelsActivity.this, 12)));
                 card.setLayoutParams(new GridView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                        LiveUi.dp(LiveChannelsActivity.this, 210)));
+                        LiveUi.dp(LiveChannelsActivity.this, 128)));
                 logo = new ImageView(LiveChannelsActivity.this);
                 logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                int lp = LiveUi.dp(LiveChannelsActivity.this, 10);
+                int lp = LiveUi.dp(LiveChannelsActivity.this, 5);
                 logo.setPadding(lp, lp, lp, lp);
-                logo.setBackground(LiveUi.round(0x14FFFFFF, LiveUi.dp(LiveChannelsActivity.this, 12)));
+                logo.setBackground(LiveUi.round(0x14FFFFFF, LiveUi.dp(LiveChannelsActivity.this, 8)));
                 card.addView(logo, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                        LiveUi.dp(LiveChannelsActivity.this, 100)));
-                name = LiveUi.text(LiveChannelsActivity.this, 19, LiveUi.INK, true);
-                name.setMaxLines(2);
-                name.setEllipsize(TextUtils.TruncateAt.END);
-                name.setPadding(0, LiveUi.dp(LiveChannelsActivity.this, 10), 0, 0);
-                now = LiveUi.text(LiveChannelsActivity.this, 15, LiveUi.DIM, false);
+                        LiveUi.dp(LiveChannelsActivity.this, 54)));
+                name = LiveUi.fitText(LiveChannelsActivity.this, 12, 8, 3);
+                name.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
+                np.topMargin = LiveUi.dp(LiveChannelsActivity.this, 4);
+                now = LiveUi.text(LiveChannelsActivity.this, 10, LiveUi.DIM, false);
                 now.setSingleLine(true);
                 now.setEllipsize(TextUtils.TruncateAt.END);
-                card.addView(name);
+                now.setGravity(Gravity.CENTER_HORIZONTAL);
+                card.addView(name, np);
                 card.addView(now);
                 card.setTag(LiveUi.R_TEXTS, new TextView[] {name, now});
                 card.setTag(LiveUi.R_POSITION, logo);
@@ -202,6 +204,8 @@ public class LiveChannelsActivity extends Activity {
             String on = ch.now;
             now.setText(on != null ? on : "");
             now.setVisibility(on != null ? View.VISIBLE : View.GONE);
+            // No logo in the list: no empty box, the name takes the card.
+            logo.setVisibility(ch.logo.isEmpty() ? View.GONE : View.VISIBLE);
             LiveUi.logo(logo, ch.logo, 0);
             LiveGrid.bind(grid, card, position);
             return card;

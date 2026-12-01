@@ -27,6 +27,10 @@ public class LiveTvActivity extends Activity {
     private TextView subtitle, message;
     private LiveList list;
     private int generation;
+    // The filters at the top (Channels, Movies, Series, Other) and the categories the chosen one shows.
+    private final TextView[] filters = new TextView[LiveList.KINDS];
+    private int filter;
+    private final java.util.List<Integer> shown = new java.util.ArrayList<>();
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -42,13 +46,39 @@ public class LiveTvActivity extends Activity {
         column.addView(title);
         subtitle = LiveUi.text(this, 18, LiveUi.DIM, false);
         column.addView(subtitle);
+        LiveUi.header(this, column, title, subtitle);
+        filter = getSharedPreferences("live", MODE_PRIVATE).getInt("filter", LiveList.LIVE);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(0, LiveUi.dp(this, 10), 0, 0);
+        for (int i = 0; i < filters.length; i++) {
+            TextView f = LiveUi.text(this, 15, LiveUi.DIM, true);
+            f.setId(View.generateViewId());
+            f.setFocusable(true);
+            int px = LiveUi.dp(this, 16), py = LiveUi.dp(this, 6);
+            f.setPadding(px, py, px, py);
+            f.setBackground(LiveUi.round(0, LiveUi.dp(this, 18)));
+            int kind = i;
+            f.setOnFocusChangeListener((v, has) -> {
+                if (has) setFilter(kind);   // as on the home screen's tabs: focusing one shows it
+                paintFilters();
+            });
+            f.setOnClickListener(v -> grid.requestFocus());
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = LiveUi.dp(this, 8);
+            bar.addView(f, lp);
+            filters[i] = f;
+        }
+        column.addView(bar);
         grid = new GridView(this);
-        grid.setNumColumns(4);
+        grid.setId(View.generateViewId());
+        grid.setNumColumns(6);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        int gap = LiveUi.dp(this, 24);
+        int gap = LiveUi.dp(this, 14);
         grid.setHorizontalSpacing(gap);
         grid.setVerticalSpacing(gap);
-        grid.setPadding(LiveUi.dp(this, 16), LiveUi.dp(this, 24), LiveUi.dp(this, 16), LiveUi.dp(this, 32));
+        grid.setPadding(LiveUi.dp(this, 10), LiveUi.dp(this, 14), LiveUi.dp(this, 10), LiveUi.dp(this, 24));
         grid.setClipToPadding(false);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
         LiveGrid.wire(grid);
@@ -126,15 +156,52 @@ public class LiveTvActivity extends Activity {
         for (LiveList.Category c : l.categories) channels += c.channels.size();
         subtitle.setText(Ui.plural("plural|one:{n} category|other:{n} categories", l.categories.size()) + " · "
                 + Ui.plural("plural|one:{n} channel|other:{n} channels", channels));
+        int[] count = new int[LiveList.KINDS];
+        for (LiveList.Category c : l.categories) count[c.kind]++;
+        String[] names = {Ui.tr("live|Channels"), Ui.tr("Movies"), Ui.tr("live|Series"), Ui.tr("live|Other")};
+        for (int i = 0; i < filters.length; i++) filters[i].setText(names[i] + "  " + count[i]);
+        if (count[filter] == 0) {   // nothing of that kind in this list: the first kind it has
+            for (int i = 0; i < count.length; i++) if (count[i] > 0) { filter = i; break; }
+        }
         int was = grid.getSelectedItemPosition();
-        grid.setAdapter(new Categories(l));
-        if (was > 0 && was < l.categories.size()) grid.setSelection(was);
+        fill();
+        if (was > 0 && was < shown.size()) grid.setSelection(was);
         grid.requestFocus();
     }
 
+    /** Shows the categories of one kind (the filter focused at the top), and remembers it for next time. */
+    private void setFilter(int kind) {
+        if (kind == filter && grid.getAdapter() != null) return;
+        filter = kind;
+        getSharedPreferences("live", MODE_PRIVATE).edit().putInt("filter", kind).apply();
+        if (list != null) fill();
+    }
+
+    private void fill() {
+        shown.clear();
+        for (int i = 0; i < list.categories.size(); i++) if (list.categories.get(i).kind == filter) shown.add(i);
+        grid.setAdapter(new Categories(list));
+        grid.setSelection(0);
+        // Up from the grid lands on the chosen filter, not on whichever is above (which would switch to it).
+        grid.setNextFocusUpId(filters[filter].getId());
+        for (TextView f : filters) f.setNextFocusDownId(grid.getId() != View.NO_ID ? grid.getId() : View.NO_ID);
+        paintFilters();
+    }
+
+    /** The chosen filter in the accent color; the focused one white; the others plain. */
+    private void paintFilters() {
+        for (int i = 0; i < filters.length; i++) {
+            TextView f = filters[i];
+            boolean focused = f.isFocused(), chosen = i == filter;
+            ((android.graphics.drawable.GradientDrawable) f.getBackground())
+                    .setColor(focused ? LiveUi.CARD_FOCUS : chosen ? LiveUi.ACCENT : 0);
+            f.setTextColor(focused ? LiveUi.INK_ON_FOCUS : chosen ? LiveUi.INK : LiveUi.DIM);
+        }
+    }
+
     private void openCategory(int position) {
-        if (list == null || position >= list.categories.size()) return;
-        startActivity(new Intent(this, LiveChannelsActivity.class).putExtra(EXTRA_CATEGORY, position));
+        if (list == null || position >= shown.size()) return;
+        startActivity(new Intent(this, LiveChannelsActivity.class).putExtra(EXTRA_CATEGORY, shown.get(position)));
     }
 
     private final class Categories extends BaseAdapter {
@@ -145,11 +212,11 @@ public class LiveTvActivity extends Activity {
         }
 
         @Override public int getCount() {
-            return l.categories.size();
+            return shown.size();
         }
 
         @Override public Object getItem(int position) {
-            return l.categories.get(position);
+            return l.categories.get(shown.get(position));
         }
 
         @Override public long getItemId(int position) {
@@ -163,16 +230,15 @@ public class LiveTvActivity extends Activity {
                 card = new LinearLayout(LiveTvActivity.this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setGravity(Gravity.CENTER_VERTICAL);
-                int p = LiveUi.dp(LiveTvActivity.this, 28);
-                card.setPadding(p, p / 2, p, p / 2);
-                card.setBackground(LiveUi.round(LiveUi.CARD, LiveUi.dp(LiveTvActivity.this, 20)));
+                int p = LiveUi.dp(LiveTvActivity.this, 12);
+                card.setPadding(p, LiveUi.dp(LiveTvActivity.this, 8), p, LiveUi.dp(LiveTvActivity.this, 8));
+                card.setBackground(LiveUi.round(LiveUi.CARD, LiveUi.dp(LiveTvActivity.this, 12)));
                 card.setLayoutParams(new GridView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                        LiveUi.dp(LiveTvActivity.this, 150)));
-                name = LiveUi.text(LiveTvActivity.this, 26, LiveUi.INK, true);
-                name.setMaxLines(2);
-                name.setEllipsize(TextUtils.TruncateAt.END);
-                count = LiveUi.text(LiveTvActivity.this, 18, LiveUi.DIM, false);
-                card.addView(name);
+                        LiveUi.dp(LiveTvActivity.this, 84)));
+                name = LiveUi.fitText(LiveTvActivity.this, 15, 9, 3);
+                count = LiveUi.text(LiveTvActivity.this, 11, LiveUi.DIM, false);
+                count.setSingleLine(true);
+                card.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
                 card.addView(count);
                 card.setTag(LiveUi.R_TEXTS, new TextView[] {name, count});
             } else {
@@ -180,8 +246,8 @@ public class LiveTvActivity extends Activity {
                 name = t[0];
                 count = t[1];
             }
-            LiveList.Category c = l.categories.get(position);
-            name.setText(c.name);
+            LiveList.Category c = l.categories.get(shown.get(position));
+            name.setText(c.label);
             count.setText(Ui.plural("plural|one:{n} channel|other:{n} channels", c.channels.size()));
             LiveGrid.bind(grid, card, position);
             return card;

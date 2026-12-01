@@ -43,9 +43,15 @@ final class LiveList {
         volatile String now;
     }
 
+    /** What a category holds, for the filters at the top of the categories (LiveTvActivity). */
+    static final int LIVE = 0, MOVIES = 1, SERIES = 2, OTHER = 3, KINDS = 4;
+
     static final class Category {
         final String name;
         final List<Channel> channels = new ArrayList<>();
+        int kind = OTHER;
+        /** The name shown: without the kind's word when the name starts with it ("Canais | Argentina" -> "Argentina"). */
+        String label;
 
         Category(String name) {
             this.name = name;
@@ -179,7 +185,63 @@ final class LiveList {
             }
         }
         list.categories.addAll(byName.values());
+        classify(list.categories);
         return list;
+    }
+
+    /**
+     * Each category's kind: by its name first ("Canais | …", "Filmes | …", "Séries | …"), else by its addresses
+     * (Xtream lists put /movie/ and /series/ in them). Live streams named otherwise ("RADIOS", "Musicas [24H]") are
+     * Other when the list names its channels' categories, else Live (a list that doesn't name them at all).
+     */
+    private static void classify(List<Category> categories) {
+        boolean namesLive = false;
+        for (Category c : categories) {
+            c.label = c.name;
+            int sep = separator(c.name);
+            c.kind = byName(sep < 0 ? c.name : c.name.substring(0, sep));
+            if (c.kind == LIVE) namesLive = true;
+            if (c.kind != -1 && sep >= 0 && c.name.charAt(sep) != '[') {
+                String rest = c.name.substring(sep + 1).trim();
+                if (!rest.isEmpty()) c.label = rest;
+            }
+        }
+        for (Category c : categories) {
+            if (c.kind != -1) continue;
+            int movies = 0, series = 0, n = Math.min(c.channels.size(), 50);
+            for (int i = 0; i < n; i++) {
+                String u = c.channels.get(i).url;
+                if (u.contains("/movie/")) movies++;
+                else if (u.contains("/series/")) series++;
+            }
+            c.kind = movies * 2 > n ? MOVIES : series * 2 > n ? SERIES : namesLive ? OTHER : LIVE;
+        }
+    }
+
+    /** Where a name's first word ends: the first "|", ":", "-" or "[" after it, or -1. */
+    private static int separator(String name) {
+        int cut = -1;
+        for (char sep : new char[] {'|', ':', '-', '['}) {
+            int i = name.indexOf(sep);
+            if (i > 0 && (cut < 0 || i < cut)) cut = i;
+        }
+        return cut;
+    }
+
+    /** The kind a name's first word says (canais, filmes, séries…), or -1. */
+    private static int byName(String head) {
+        head = java.text.Normalizer.normalize(head, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
+        switch (head) {
+            case "canais": case "canal": case "tv": case "live": case "channels": case "ao vivo":
+                return LIVE;
+            case "filmes": case "filme": case "movies": case "movie": case "vod": case "cinema":
+                return MOVIES;
+            case "series": case "serie": case "novelas": case "novela": case "doramas": case "animes": case "anime":
+                return SERIES;
+            default:
+                return -1;
+        }
     }
 
     /** The comma that starts the name: the first one outside quotes. */

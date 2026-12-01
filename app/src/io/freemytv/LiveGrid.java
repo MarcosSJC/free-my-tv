@@ -38,8 +38,8 @@ final class LiveGrid {
         boolean on = grid.hasFocus() && position == grid.getSelectedItemPosition();
         card.animate().cancel();
         LiveUi.focusCard(card, on);
-        card.setScaleX(on ? 1.06f : 1f);
-        card.setScaleY(on ? 1.06f : 1f);
+        card.setScaleX(on ? 1.08f : 1f);
+        card.setScaleY(on ? 1.08f : 1f);
         if (on) grid.setTag(R_LAST, card);
     }
 }

@@ -46,6 +46,23 @@ final class LiveUi {
         return t;
     }
 
+    /** A name shown whole: the font shrinks (down to minSp) until it fits its lines, instead of ending in "…". */
+    static TextView fitText(Context c, float maxSp, float minSp, int lines) {
+        TextView t = text(c, maxSp, INK, true);
+        t.setMaxLines(lines);
+        t.setLineSpacing(0, 1.05f);
+        t.setAutoSizeTextTypeUniformWithConfiguration(Math.round(minSp), Math.round(maxSp), 1, TypedValue.COMPLEX_UNIT_SP);
+        return t;
+    }
+
+    /** The screens' heading: title and one line under it, small, so the grid gets the room. */
+    static void header(Context c, android.widget.LinearLayout column, TextView title, TextView subtitle) {
+        int pad = dp(c, 32);
+        column.setPadding(pad, dp(c, 20), pad, 0);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+    }
+
     static GradientDrawable round(int color, float radius) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
@@ -57,7 +74,7 @@ final class LiveUi {
     static void focusCard(View card, boolean on) {
         Object bg = card.getBackground();
         if (bg instanceof GradientDrawable) ((GradientDrawable) bg).setColor(on ? CARD_FOCUS : CARD);
-        card.animate().scaleX(on ? 1.06f : 1f).scaleY(on ? 1.06f : 1f).translationZ(on ? 12 : 0).setDuration(140).start();
+        card.animate().scaleX(on ? 1.08f : 1f).scaleY(on ? 1.08f : 1f).translationZ(on ? 12 : 0).setDuration(140).start();
         Object tag = card.getTag(R_TEXTS);
         if (tag instanceof TextView[]) {
             TextView[] t = (TextView[]) tag;
