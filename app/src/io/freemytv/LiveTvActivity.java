@@ -36,6 +36,8 @@ public class LiveTvActivity extends Activity {
     private int group = -1, groupAt;
     private static final int[] FILTER_ICONS = {R.drawable.live_channels, R.drawable.live_movies, R.drawable.live_series,
             R.drawable.live_other};
+    /** Each filter's icon color, kept on any background: red, amber, purple, teal. */
+    private static final int[] FILTER_COLORS = {0xFFFF5A5F, 0xFFFFB020, 0xFFB57BFF, 0xFF2EC4B6};
     private final int[] groupSize = new int[LiveGroups.NAMES.length];
     private String totals = "";
 
@@ -221,17 +223,17 @@ public class LiveTvActivity extends Activity {
         paintFilters();
     }
 
-    /** The chosen filter in the accent color; the focused one white; the others plain. */
+    /** The focused filter white; the chosen one on the cards' color; the others plain. Icons keep their color. */
     private void paintFilters() {
         for (int i = 0; i < filters.length; i++) {
             TextView f = filters[i];
             boolean focused = f.isFocused(), chosen = i == filter;
             ((android.graphics.drawable.GradientDrawable) f.getBackground())
-                    .setColor(focused ? LiveUi.CARD_FOCUS : chosen ? LiveUi.ACCENT : 0);
+                    .setColor(focused ? LiveUi.CARD_FOCUS : chosen ? LiveUi.CARD : 0);
             int ink = focused ? LiveUi.INK_ON_FOCUS : chosen ? LiveUi.INK : LiveUi.DIM;
             f.setTextColor(ink);
             android.graphics.drawable.Drawable icon = f.getCompoundDrawables()[0];
-            if (icon != null) icon.setTint(ink);
+            if (icon != null) icon.setTint(FILTER_COLORS[i]);
         }
     }
 
