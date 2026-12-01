@@ -81,7 +81,8 @@ final class News {
     private static List<List<Item>> load() {
         List<List<Item>> out = new ArrayList<>();
         for (int k = 0; k < KINDS; k++) out.add(new ArrayList<>());
-        out.set(TOP, feed(BASE + "?" + REGION, MAX, Ui.tr("news|Brazil"), COLORS[TOP]));
+        // Top stories read more than MAX: some may go, being on another line (below).
+        List<Item> top = feed(BASE + "?" + REGION, 2 * MAX, Ui.tr("news|Brazil"), COLORS[TOP]);
         String city = Prefs.city();
         if (!city.isEmpty()) {
             try {
@@ -97,11 +98,17 @@ final class News {
         List<Item> business = feed(BASE + "headlines/section/topic/BUSINESS?" + REGION, MAX, Ui.tr("news|Economy"), COLORS[ECONOMY]);
         List<Item> tech = feed(BASE + "headlines/section/topic/TECHNOLOGY?" + REGION, MAX, Ui.tr("news|Technology"), COLORS[ECONOMY]);
         List<Item> both = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 0; both.size() < MAX && (i < business.size() || i < tech.size()); i++) {   // taking turns
-            if (i < business.size()) both.add(business.get(i));
-            if (i < tech.size() && both.size() < MAX) both.add(tech.get(i));
+            if (i < business.size() && seen.add(business.get(i).title)) both.add(business.get(i));
+            if (i < tech.size() && both.size() < MAX && seen.add(tech.get(i).title)) both.add(tech.get(i));
         }
         out.set(ECONOMY, both);
+        // One headline on one line only: the top stories, the most general, give way to the city, sports and economy.
+        for (int k = CITY; k < KINDS; k++) for (Item i : out.get(k)) seen.add(i.title);
+        List<Item> tops = new ArrayList<>();
+        for (Item i : top) if (tops.size() < MAX && seen.add(i.title)) tops.add(i);
+        out.set(TOP, tops);
         return out;
     }
 
