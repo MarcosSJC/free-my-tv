@@ -333,6 +333,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     // Recent news under the weather (News: Google News for Brazil), in its own small view (NewsTicker) that slides.
     private final News news = News.get();
     private final NewsTicker ticker;
+    private boolean tickerWanted;   // the clock shows and there's room: updateMotion hides it while the drawer covers
     // The city over the date (CityLabel: the weather's city, "São José dos Campos/SP").
     private Paint lCity;
     private String cityLine = "";
@@ -1015,7 +1016,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         gStatus = Ui.numbers(Ui.semibold, 23 * k, L_DIM);
         gLeague = Ui.text(Ui.medium, 19 * k, L_DIM);
         gChannel = Ui.text(Ui.semibold, 19 * k, L_INK);
-        gVenue = Ui.text(Ui.medium, 19 * k, L_DIM);
+        gVenue = Ui.text(Ui.medium, 17 * k, L_DIM);
         gVenue.setTextAlign(Paint.Align.CENTER);
         gTeam = Ui.text(Ui.semibold, 26 * k, L_INK);
         gScore = Ui.numbers(Ui.semibold, 30 * k, L_INK);
@@ -1174,6 +1175,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float shift = SHIFT * k;
         float lift = -d * shift;
         show(heroLayer, top, lift);
+        // The news moves and fades with the clock above it; hidden (and so not drawing) while the drawer covers it.
+        ticker.setTranslationY(lift);
+        ticker.setAlpha(top);
+        ticker.setVisibility(tickerWanted && top > 0.002f ? VISIBLE : INVISIBLE);
         show(status, top, lift);
         show(platter, home, lift);
         show(tiles, home, lift);
@@ -4830,7 +4835,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             handler.removeCallbacks(this);
             if (!running) return;
             if (clockMode()) news.refresh(() -> post(() -> {
-                ticker.setItems(news.items());
+                ticker.setLines(news.lines());
                 updateTicker();
             }));
             updateTicker();
@@ -4844,10 +4849,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      */
     private void updateTicker() {
         if (ticker == null) return;
-        if (!ticker.hasItems() && !news.items().isEmpty()) ticker.setItems(news.items());
-        boolean show = running && clockMode() && ticker.hasItems() && HomeData.coinCount() == 0 && playingTab == null;
-        ticker.setVisibility(show ? VISIBLE : INVISIBLE);
-        if (show) ticker.setColors(tone(L_INK, WHITE), tone(L_DIM, 0xB3FFFFFF));
+        if (!ticker.hasItems() && !news.lines().isEmpty()) ticker.setLines(news.lines());
+        tickerWanted = running && clockMode() && ticker.hasItems() && HomeData.coinCount() == 0 && playingTab == null;
+        if (tickerWanted) ticker.setColors(tone(L_INK, WHITE), tone(L_DIM, 0xB3FFFFFF));
+        motionDirty = true;   // updateMotion shows it, moving with the clock
+        if (running) wake();   // the frame loop may be resting
     }
 
     // MARK: - Today's games (this fork)
@@ -5010,7 +5016,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 c.drawBitmap(g.awayLogo, null, gLogoRect, gLogo);
             }
             c.drawText(gAway[i], cx + 128 * k, base, gTeam);
-            if (place) c.drawText(gVenues[i], cx + 30 * k, y + 56 * k, gVenue);
+            if (place) c.drawText(gVenues[i], cx + 30 * k, y + 58 * k, gVenue);
         }
         boolean focused = zone == Z_GAMES && !sheetOpen && !drawerOpen;
         if (focused) {
