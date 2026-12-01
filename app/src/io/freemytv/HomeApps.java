@@ -264,15 +264,29 @@ final class HomeApps {
     // MARK: - Top buttons (the round ones at the top right)
 
     static final String TOP_LIVE = "live", TOP_INPUTS = "inputs", TOP_SETTINGS = "settings", TOP_RECENTS = "recents", TOP_STORE = "store";
-    static final List<String> TOP_DEFAULT = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_INPUTS, TOP_SETTINGS));
+    /** This fork: the device's own settings (Android TV Settings), in the place HDMI Inputs had. */
+    static final String TOP_TV_SETTINGS = "tvsettings";
+    /** This fork: All Apps as a top button (the bottom drawer, where it was, doesn't open any more). */
+    static final String TOP_ALL_APPS = "allapps";
+    static final List<String> TOP_DEFAULT = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_ALL_APPS, TOP_TV_SETTINGS, TOP_SETTINGS));
     /** What can be a top button: the default three, and Recent Apps and App Store for whoever adds them. */
-    static final List<String> TOP_ALL = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_INPUTS, TOP_SETTINGS, TOP_RECENTS, TOP_STORE));
+    static final List<String> TOP_ALL = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_ALL_APPS, TOP_TV_SETTINGS, TOP_INPUTS, TOP_SETTINGS, TOP_RECENTS, TOP_STORE));
     static final int MAX_TOP = TOP_ALL.size();
 
     /** The keys of the top buttons, in order (Settings > Top Buttons; by default Live TV, HDMI Inputs, Settings). */
     static List<String> topButtonKeys() {
         List<String> saved = Prefs.topButtons();
         if (saved == null) return TOP_DEFAULT;
+        // This fork, once: buttons saved before TV Settings existed get it in HDMI Inputs' place (put back in Top Buttons).
+        if (saved.contains(TOP_INPUTS) && !saved.contains(TOP_TV_SETTINGS) && Prefs.firstTime("topTvSettings")) {
+            saved.set(saved.indexOf(TOP_INPUTS), TOP_TV_SETTINGS);
+            Prefs.setTopButtons(saved);
+        }
+        // Once too: All Apps joins buttons saved before it existed, after Live TV.
+        if (!saved.contains(TOP_ALL_APPS) && Prefs.firstTime("topAllApps")) {
+            saved.add(saved.contains(TOP_LIVE) ? saved.indexOf(TOP_LIVE) + 1 : 0, TOP_ALL_APPS);
+            Prefs.setTopButtons(saved);
+        }
         List<String> keys = new ArrayList<>();
         for (String key : saved) {
             if (key.equals(TOP_RECENTS) && Prefs.recents().equals("off")) continue;   // Recent Apps is off: no button either
@@ -317,6 +331,8 @@ final class HomeApps {
         switch (key) {
             case TOP_LIVE: return action(LIVE_LIST, TOP_LIVE, Ui.tr("tab|Live TV"), "live_tv");
             case TOP_INPUTS: return action(INPUTS, TOP_INPUTS, Ui.tr("HDMI Inputs"), "hdmi");
+            case TOP_TV_SETTINGS: return action(ANDROID_SETTINGS, TOP_TV_SETTINGS, Ui.tr("top|Device settings"), "tv_settings");
+            case TOP_ALL_APPS: return action(ALL_APPS, TOP_ALL_APPS, Ui.tr("All Apps"), "apps");
             case TOP_RECENTS: return action(RECENTS, TOP_RECENTS, Ui.tr("Recent Apps"), "recents");
             case TOP_STORE: return action(APP, TOP_STORE, Ui.tr("App Store"), "store");
             default: return action(SETTINGS, TOP_SETTINGS, Ui.tr("light|Settings"), "settings");

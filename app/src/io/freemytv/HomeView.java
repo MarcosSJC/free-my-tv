@@ -3279,8 +3279,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         return;
                     }
                 } else {
-                    if (drawerItems.isEmpty()) return;
-                    openDrawer();
+                    // This fork: no bottom drawer from the shelf (All Apps and both settings are top buttons now).
+                    return;
                 }
                 break;
             case Z_HERO:

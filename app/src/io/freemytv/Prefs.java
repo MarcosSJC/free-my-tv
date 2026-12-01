@@ -480,6 +480,13 @@ final class Prefs {
      * The round buttons at the top right, in order (HomeApps.TOP_ALL). null until the user edits
      * them (then HomeApps.TOP_DEFAULT applies); empty when they took them all off.
      */
+    /** This fork: true the first time only, for a one-time change to what the person saved. */
+    static boolean firstTime(String key) {
+        if (sp().getBoolean(key, false)) return false;
+        put(key, true);
+        return true;
+    }
+
     static List<String> topButtons() {
         String v = sp().getString("topButtons", null);
         if (v == null) return null;
