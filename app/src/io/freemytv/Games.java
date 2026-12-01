@@ -44,12 +44,16 @@ final class Games {
         {"conmebol.libertadores", "Libertadores", "br"},
         {"conmebol.sudamericana", "Sul-Americana", "br"},
     };
-    static final int MAX = 6;
+    static final int MAX = 40;   // the week: the panel scrolls
     private static final long WEEK_MS = 7 * 24 * 3600_000L, WEEK_EVERY = 3 * 3600_000L, CLUBS_EVERY = 24 * 3600_000L;
 
     static final class Game {
         String id, league, home, away, homeScore = "", awayScore = "", state = "pre", type = "", detail = "";
         String homeId, awayId, homeLogoUrl, awayLogoUrl;
+        /** Where it's on in Brazil ("Premiere, SporTV"), from Futebol na TV for today and tomorrow; "" if unknown. */
+        String channels = "";
+        /** Where it's played: "Arena da Baixada · Curitiba" ("Estadio" left out); "" if ESPN doesn't say. */
+        String venue = "";
         long start;
         /** Shown: the time or the state ("Intervalo", "67'", "Encerrado", "Amanhã, 21:30"). */
         String status = "";
@@ -144,7 +148,131 @@ final class Games {
         // Today's page for the scores: small, and fresh at ESPN.
         String day = new SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(cal.getTime());
         for (String[] l : LEAGUES) read(l, day, week);
+        if (listings.isEmpty() || now - listingsAt > WEEK_EVERY || !day.equals(listingsDay)) {
+            List<Listing> got = new ArrayList<>();
+            for (String page : new String[] {"jogos-hoje/", "jogos-amanha/"}) {
+                try {
+                    got.addAll(listings(fetch(LISTINGS + page)));
+                } catch (Exception e) {
+                    AppLog.w("games: channels not read");
+                }
+            }
+            if (!got.isEmpty()) {
+                listings.clear();
+                listings.addAll(got);
+                listingsAt = now;
+                listingsDay = day;
+            }
+        }
+        for (Game g : week.values()) g.channels = channels(g);
         return pick(now);
+    }
+
+    // MARK: - Channels (Futebol na TV: a web page, not an API; if it changes, games just show no channel)
+
+    private static final String LISTINGS = "https://www.futebolnatv.com.br/";
+    private final List<Listing> listings = new ArrayList<>();
+    private long listingsAt;
+    private String listingsDay = "";
+
+    private static final class Listing {
+        long start;
+        String home = "", away = "";
+        final List<String> channels = new ArrayList<>();
+    }
+
+    private static final java.util.regex.Pattern TS = java.util.regex.Pattern.compile("data-ts=" + '"' + "(\\d+)" + '"'),
+            NAME = java.util.regex.Pattern.compile("class=" + '"' + "m-name" + '"' + ">([^<]+)<"),
+            CHANNEL = java.util.regex.Pattern.compile("<b>([^<]+)</b>");
+
+    /** Each <article class="match">: its start (data-ts), its two teams (m-name) and its channels (<b> in m-channels). */
+    private static List<Listing> listings(String html) {
+        List<Listing> out = new ArrayList<>();
+        String[] parts = html.split("<article class=" + '"' + "match" + '"');
+        for (int i = 1; i < parts.length; i++) {
+            String a = parts[i];
+            int end = a.indexOf("</article>");
+            if (end > 0) a = a.substring(0, end);
+            java.util.regex.Matcher ts = TS.matcher(a);
+            if (!ts.find()) continue;
+            Listing l = new Listing();
+            l.start = Long.parseLong(ts.group(1)) * 1000;
+            java.util.regex.Matcher name = NAME.matcher(a);
+            if (name.find()) l.home = unescape(name.group(1));
+            if (name.find()) l.away = unescape(name.group(1));
+            int ch = a.indexOf("m-channels");
+            if (ch >= 0) {
+                java.util.regex.Matcher m = CHANNEL.matcher(a.substring(ch));
+                while (m.find()) {
+                    String c = pretty(unescape(m.group(1)).trim());
+                    if (!c.isEmpty() && !l.channels.contains(c)) l.channels.add(c);
+                }
+            }
+            if (!l.home.isEmpty() && !l.away.isEmpty()) out.add(l);
+        }
+        return out;
+    }
+
+    private static String unescape(String s) {
+        return s.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", String.valueOf('"')).trim();
+    }
+
+    /** "SPORTV" -> "SporTV", "PRIME VIDEO" -> "Prime Video"; short ones (ESPN, SBT) stay as they are. */
+    private static String pretty(String c) {
+        String u = c.toUpperCase(Locale.ROOT);
+        switch (u) {
+            case "SPORTV": return "SporTV";
+            case "SPORTV 2": return "SporTV 2";
+            case "SPORTV 3": return "SporTV 3";
+            case "GE TV": case "GETV": return "ge tv";
+            case "CAZÉ TV": case "CAZE TV": case "CAZÉTV": case "CAZETV": return "CazéTV";
+            case "GLOBOPLAY": return "Globoplay";
+            case "PREMIERE": return "Premiere";
+            case "GLOBO": return "Globo";
+            case "RECORD": return "Record";
+            case "YOUTUBE": return "YouTube";
+            default: break;
+        }
+        StringBuilder b = new StringBuilder();
+        for (String w : c.split(" ")) {
+            if (w.isEmpty()) continue;
+            if (b.length() > 0) b.append(' ');
+            b.append(w.length() <= 4 ? w : w.charAt(0) + w.substring(1).toLowerCase(Locale.ROOT));
+        }
+        return b.toString();
+    }
+
+    /** The listing at the same time (15 min either way) with a team in common, by the words of their names. */
+    private String channels(Game g) {
+        for (Listing l : listings) {
+            if (Math.abs(l.start - g.start) > 15 * 60_000L) continue;
+            if (!sameTeam(g.home, l.home) && !sameTeam(g.away, l.away) && !sameTeam(g.home, l.away)) continue;
+            StringBuilder b = new StringBuilder();
+            for (String c : l.channels) {
+                if (b.length() > 0) b.append(", ");
+                b.append(c);
+            }
+            return b.toString();
+        }
+        return "";
+    }
+
+    private static final java.util.Set<String> NOISE = new HashSet<>(java.util.Arrays.asList(
+            "rb", "fc", "ec", "sc", "ac", "sp", "rj", "mg", "rs", "pr", "ba", "ce", "pe", "go", "clube", "esporte", "de",
+            "do", "da", "futebol"));
+
+    private static boolean sameTeam(String a, String b) {
+        Set<String> wa = words(a), wb = words(b);
+        for (String w : wa) if (wb.contains(w)) return true;
+        return false;
+    }
+
+    private static Set<String> words(String name) {
+        String n = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT);
+        Set<String> out = new HashSet<>();
+        for (String w : n.split("[^a-z0-9]+")) if (w.length() >= 3 && !NOISE.contains(w)) out.add(w);
+        return out;
     }
 
     /** One league's page for a date (yyyyMMdd) or a month (yyyyMM), into games by id. */
@@ -168,6 +296,13 @@ final class Games {
                 g.id = e.getString("id");
                 g.league = league[1];
                 g.start = iso.parse(e.getString("date")).getTime();
+                JSONObject place = comp.optJSONObject("venue");
+                if (place != null) {
+                    String name = place.optString("fullName", "").replaceFirst("^(?i)est[aá]dio\\s+(?!d[aeo]s?\\s)", "").trim();
+                    JSONObject address = place.optJSONObject("address");
+                    String city = address == null ? "" : address.optString("city", "").trim();
+                    g.venue = name.isEmpty() ? city : city.isEmpty() || name.contains(city) ? name : name + " · " + city;
+                }
                 JSONObject st = e.getJSONObject("status").getJSONObject("type");
                 g.state = st.optString("state", "pre");
                 g.type = st.optString("name", "");
@@ -212,8 +347,8 @@ final class Games {
         }
         Collections.sort(todays, (a, b) -> a.live() != b.live() ? (a.live() ? -1 : 1)
                 : "post".equals(a.state) != "post".equals(b.state) ? ("post".equals(a.state) ? 1 : -1)
-                : Long.compare(a.start, b.start));
-        Collections.sort(later, (a, b) -> Long.compare(a.start, b.start));
+                : sameTime(a, b));
+        Collections.sort(later, Games::sameTime);
         List<Game> list = new ArrayList<>(todays);
         for (Game g : later) if (list.size() < MAX) list.add(g);
         if (list.size() > MAX) list = new ArrayList<>(list.subList(0, MAX));
@@ -224,16 +359,29 @@ final class Games {
             g.status = status(g, dayStart, hm, weekday);
             g.homeLogo = logo(g.homeId, g.homeLogoUrl);
             g.awayLogo = logo(g.awayId, g.awayLogoUrl);
-            key.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null);
+            key.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null).append(g.channels);
         }
         StringBuilder was = new StringBuilder();
         for (Game g : shown) {
-            was.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null);
+            was.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null)
+                    .append(g.channels);
         }
         boolean changed = !key.toString().equals(was.toString()) || today != !todays.isEmpty();
         today = !todays.isEmpty();
         shown = Collections.unmodifiableList(list);
         return changed;
+    }
+
+    /** By start, then by league (in LEAGUES' order), then by home team: games at the same time keep one order. */
+    private static int sameTime(Game a, Game b) {
+        if (a.start != b.start) return Long.compare(a.start, b.start);
+        int la = leagueRank(a.league), lb = leagueRank(b.league);
+        return la != lb ? Integer.compare(la, lb) : a.home.compareToIgnoreCase(b.home);
+    }
+
+    private static int leagueRank(String name) {
+        for (int i = 0; i < LEAGUES.length; i++) if (LEAGUES[i][1].equals(name)) return i;
+        return LEAGUES.length;
     }
 
     private static String status(Game g, long dayStart, SimpleDateFormat hm, SimpleDateFormat weekday) {

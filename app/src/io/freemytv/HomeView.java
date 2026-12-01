@@ -129,6 +129,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** Live TV (this fork): a fourth tab that opens LiveTvActivity instead of showing picks. */
     private static final int LIVE_TAB = 3, TABS = 4;
     private static final int Z_TOP = 4, Z_CARDS = 5, Z_WATCH = 6;
+    /** Today's games (this fork): the panel holds the focus, and the arrows scroll it. */
+    private static final int Z_GAMES = 12;
 
     private final Activity activity;
     private final Scene scene = new Scene();
@@ -328,12 +330,24 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private float k = 1;
     // Today's games (this fork): a panel at the right of the clock (Games, ESPN's scoreboard).
     private final Games games = Games.get();
-    private Paint gTitle, gStatus, gLeague, gTeam, gScore, gLogo, gDot;
+    // Recent news under the weather (News: Google News for Brazil), in its own small view (NewsTicker) that slides.
+    private final News news = News.get();
+    private final NewsTicker ticker;
+    // The city over the date (CityLabel: the weather's city, "São José dos Campos/SP").
+    private Paint lCity;
+    private String cityLine = "";
+    private Paint gTitle, gStatus, gLeague, gChannel, gVenue, gTeam, gScore, gLogo, gDot, gRow, gRing, gTrack;
     private final RectF gamesCard = new RectF(), gLogoRect = new RectF();
     private List<Games.Game> gShown = java.util.Collections.emptyList();
-    private String[] gHome = new String[0], gAway = new String[0], gScores = new String[0];
+    private String[] gHome = new String[0], gAway = new String[0], gScores = new String[0], gLeagues = new String[0];
+    private String[][] gChannels = new String[0][];
+    private String[] gVenues = new String[0];
+    private int gCount, gScroll, gVisible;
     private String gHeading = "";
     private String clockText = "", dateText = "", weatherLine = "";
+    /** Centered at the top (this fork): good morning, afternoon, evening or "madrugada", by the hour. */
+    private String greeting = "";
+    private Paint lGreeting;
     /** "Off in 42 min" next to the round buttons while the sleep timer runs (Settings > Sleep Timer); "" otherwise. */
     private String sleepText = "";
     private long weatherLineAt = -1;
@@ -610,6 +624,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             checkNight(true);
             updatePicks();      // new ones every hour
             updateSleep();
+            updateTicker();     // its colors follow the night, and it hides where the quotes or what's playing show
             handler.postDelayed(this, 15_000);
         }
     };
@@ -653,6 +668,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);   // TalkBack reads the items (Spoken)
             addView(v);
         }
+        ticker = new NewsTicker(a);
+        ticker.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ticker.setVisibility(INVISIBLE);
+        addView(ticker, indexOfChild(heroLayer) + 1);
         setContentDescription("Free My TV");
         recentLayer.setVisibility(INVISIBLE);
         drawerLayer.setVisibility(INVISIBLE);
@@ -716,6 +735,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         startStatus();
         handler.postDelayed(tick, 15_000);
         handler.post(gamesTick);
+        handler.post(newsTick);
+        updateTicker();
+        cityLine = CityLabel.text(getContext());   // the city may have changed in Home Settings
+        CityLabel.refresh(getContext(), () -> post(() -> {
+            cityLine = CityLabel.text(getContext());
+            heroDirty = true;
+            heroLayer.invalidate();
+        }));
         playing.start();
         checkNotices();
         hiddenNow.retainAll(Prefs.watchHidden());   // Home Settings may have shown the hidden ones again
@@ -755,6 +782,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         Choreographer.getInstance().removeFrameCallback(this);
         handler.removeCallbacks(tick);
         handler.removeCallbacks(gamesTick);
+        handler.removeCallbacks(newsTick);
         handler.removeCallbacks(homeTick);
         handler.removeCallbacks(reloadSoon);
         handler.removeCallbacks(bars);
@@ -879,6 +907,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float kk = width / 1920f;
         sky.layout(0, 0, width, height);
         place(heroLayer, 0, 0);
+        // The news: under the weather, from the clock's margin to just before the games panel, down to the shelf.
+        int tl = Math.round(MARGIN * kk), tt = Math.round(652 * kk), tr = Math.round((G_LEFT - 30) * kk), tb = Math.round(812 * kk);
+        ticker.setScale(kk);   // before layout: its fades are made at its size
+        ticker.measure(MeasureSpec.makeMeasureSpec(tr - tl, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(tb - tt, MeasureSpec.EXACTLY));
+        ticker.layout(tl, tt, tr, tb);
         place(status, statusWide ? 0 : width - status.getMeasuredWidth(), 0);
         place(platter, 0, Math.round(750 * kk));
         place(tiles, 0, Math.round(790 * kk));
@@ -942,6 +975,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lTip = Ui.text(Ui.semibold, 25 * k, L_INK);
         lTip.setTextAlign(Paint.Align.CENTER);
         lDate = Ui.text(Ui.semibold, 34 * k, L_DIM);
+        lCity = Ui.text(Ui.semibold, 34 * k, L_INK);
+        lGreeting = Ui.text(Ui.displaySemibold, 56 * k, L_INK);
+        lGreeting.setTextAlign(Paint.Align.CENTER);
         lClock = Ui.numbers(Ui.light, 200 * k, L_INK);
         lClock.setLetterSpacing(-0.01f);
         lWeather = Ui.text(Ui.medium, 34 * k, L_DIM);
@@ -967,9 +1003,20 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         rainPaint.setTextAlign(Paint.Align.RIGHT);
         cardDimRight = Ui.text(Ui.medium, 21 * k, 0x99FFFFFF);
         cardDimRight.setTextAlign(Paint.Align.RIGHT);
-        gTitle = Ui.text(Ui.semibold, 28 * k, L_DIM);
+        gTitle = Ui.text(Ui.displaySemibold, 32 * k, L_INK);
+        gTitle.setTextAlign(Paint.Align.CENTER);
+        gRow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        gRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+        gRing.setStyle(Paint.Style.STROKE);
+        gRing.setStrokeWidth(4 * k);
+        gTrack = new Paint(Paint.ANTI_ALIAS_FLAG);
+        gTrack.setStrokeCap(Paint.Cap.ROUND);
+        gTrack.setStrokeWidth(4 * k);
         gStatus = Ui.numbers(Ui.semibold, 23 * k, L_DIM);
         gLeague = Ui.text(Ui.medium, 19 * k, L_DIM);
+        gChannel = Ui.text(Ui.semibold, 19 * k, L_INK);
+        gVenue = Ui.text(Ui.medium, 19 * k, L_DIM);
+        gVenue.setTextAlign(Paint.Align.CENTER);
         gTeam = Ui.text(Ui.semibold, 26 * k, L_INK);
         gScore = Ui.numbers(Ui.semibold, 30 * k, L_INK);
         gScore.setTextAlign(Paint.Align.CENTER);
@@ -1188,8 +1235,20 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (minute == clockMinute || clockPaint == null) return false;
         clockMinute = minute;
         clockText = Ui.clock(now);
-        dateText = Ui.date(now);
+        // This fork: with the year, and capitalized ("Terça-feira, 1 de dezembro de 2026").
+        String date = Ui.datePattern("format|EEEE, MMMM d, yyyy").format(now);
+        dateText = date.isEmpty() ? date : date.substring(0, 1).toUpperCase(Ui.locale()) + date.substring(1);
+        greeting = greeting(now);
         return true;
+    }
+
+    /** 5 to 12 morning, 12 to 19 afternoon, 19 to midnight evening, midnight to 5 "madrugada". */
+    private static String greeting(long now) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(now);
+        int h = c.get(java.util.Calendar.HOUR_OF_DAY);
+        return h < 5 ? Ui.tr("greeting|Good small hours") : h < 12 ? Ui.tr("greeting|Good morning")
+                : h < 19 ? Ui.tr("greeting|Good afternoon") : Ui.tr("greeting|Good evening");
     }
 
     private void updatePalette() {
@@ -3173,6 +3232,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             closeDrawer();
             retarget(false);
         } else if (zone != Z_SHELF) {
+            if (zone == Z_GAMES) {
+                heroDirty = true;
+                heroLayer.invalidate();
+            }
             zone = Z_SHELF;
             retarget(false);
         } else {
@@ -3333,6 +3396,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void activate() {
         wake();
+        if (zone == Z_GAMES) return;   // the games panel is only read
         if (reordering) {   // TalkBack's click while moving an app: drop it
             dropReorder();
             return;
@@ -4758,6 +4822,34 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         return Recs.hasKey(getContext());
     }
 
+    // MARK: - Recent news (this fork)
+
+    /** Every 15 minutes while the home screen shows the clock. */
+    private final Runnable newsTick = new Runnable() {
+        @Override public void run() {
+            handler.removeCallbacks(this);
+            if (!running) return;
+            if (clockMode()) news.refresh(() -> post(() -> {
+                ticker.setItems(news.items());
+                updateTicker();
+            }));
+            updateTicker();
+            handler.postDelayed(this, 15 * 60_000);
+        }
+    };
+
+    /**
+     * The ticker shows with the clock, where nothing else is drawn (the quotes and what's playing use that place too),
+     * in the text colors of the time of day.
+     */
+    private void updateTicker() {
+        if (ticker == null) return;
+        if (!ticker.hasItems() && !news.items().isEmpty()) ticker.setItems(news.items());
+        boolean show = running && clockMode() && ticker.hasItems() && HomeData.coinCount() == 0 && playingTab == null;
+        ticker.setVisibility(show ? VISIBLE : INVISIBLE);
+        if (show) ticker.setColors(tone(L_INK, WHITE), tone(L_DIM, 0xB3FFFFFF));
+    }
+
     // MARK: - Today's games (this fork)
 
     /** Every minute while a game is on (or about to start), else every 15; only while the clock shows. */
@@ -4777,23 +4869,83 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     /** The games to draw and their names cut to fit, made when they change (never while drawing). */
+    // The panel's measures (1920x1080 space): from just right of the clock to the content's edge, below the corner
+    // buttons' names and above the shelf. Each game is one low row: time and league | channels | teams over stadium.
+    private static final float G_LEFT = 690, G_TOP = 200, G_BOTTOM = 790, G_HEAD = 72, G_ROW = 66, G_GAP = 8,
+            G_CHANNELS = 270, G_CHANNELS_W = 250;
+
+    /** The games to draw, their names cut to fit and their channels in lines, made when they change (never while drawing). */
     private void fitGames() {
         if (gTeam == null) return;
         List<Games.Game> list = games.shown();
-        float cx = gamesCenter(), room = cx - 66 * k - (1000 + 236) * k, roomAway = CONTENT_R * k - 34 * k - (cx + 128 * k);
-        String[] home = new String[list.size()], away = new String[list.size()], scores = new String[list.size()];
-        for (int i = 0; i < list.size(); i++) {
+        float cx = gamesCenter(), room = cx - 66 * k - (G_LEFT + G_CHANNELS + G_CHANNELS_W + 16) * k,
+                roomAway = CONTENT_R * k - 34 * k - (cx + 128 * k);
+        int size = list.size();
+        String[] home = new String[size], away = new String[size], scores = new String[size], leagues = new String[size];
+        String[][] chans = new String[size][];
+        String[] venues = new String[size];
+        int n = 0;
+        for (int i = 0; i < size; i++) {
             Games.Game g = list.get(i);
             home[i] = fit(g.home, gTeam, room);
             away[i] = fit(g.away, gTeam, roomAway);
+            leagues[i] = fit(g.league, gLeague, (G_CHANNELS - 34 - 12) * k);
+            chans[i] = channelLines(g.channels, G_CHANNELS_W * k);
+            venues[i] = fit(g.venue, gVenue, CONTENT_R * k - 34 * k - (G_LEFT + G_CHANNELS + G_CHANNELS_W + 16) * k);
             boolean started = !"pre".equals(g.state) && !g.homeScore.isEmpty();
-            scores[i] = started ? g.homeScore + " – " + g.awayScore : "×";
+            scores[i] = started ? g.homeScore + " \u2013 " + g.awayScore : "\u00d7";
+            n++;
         }
         gHome = home;
         gAway = away;
         gScores = scores;
+        gLeagues = leagues;
+        gChannels = chans;
+        gVenues = venues;
+        gCount = n;
+        gVisible = (int) ((G_BOTTOM - G_TOP - G_HEAD + G_GAP) / (G_ROW + G_GAP));
+        gScroll = Math.max(0, Math.min(gScroll, n - gVisible));
+        if (zone == Z_GAMES && n == 0) {   // the panel went away under the focus
+            zone = Z_SHELF;
+            retarget(false);
+        }
         gShown = list;
         gHeading = games.today() ? Ui.tr("games|Today's games") : Ui.tr("games|Next games");
+    }
+
+    /**
+     * Where it's on, in up to two lines of whole channels ("Record, Premiere," / "CazéTV"); what still doesn't fit
+     * ends the last line as "+1". None when unknown.
+     */
+    private String[] channelLines(String channels, float room) {
+        if (channels.isEmpty()) return new String[0];
+        String[] all = channels.split(", ");
+        List<String> lines = new java.util.ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        int i = 0;
+        for (; i < all.length; i++) {
+            String next = line.length() == 0 ? all[i] : line + ", " + all[i];
+            if (gChannel.measureText(next) <= room || line.length() == 0) {
+                line.setLength(0);
+                line.append(next);
+                continue;
+            }
+            if (lines.size() == 1) break;   // two lines at most
+            lines.add(line.toString());
+            line.setLength(0);
+            line.append(all[i]);
+        }
+        String last = line.toString();
+        if (i < all.length) {   // some didn't fit: "+N" on the last line, a channel giving way if needed
+            int more = all.length - i;
+            while (gChannel.measureText(last + " +" + more) > room && last.contains(", ")) {
+                last = last.substring(0, last.lastIndexOf(", "));
+                more++;
+            }
+            last = last + " +" + more;
+        }
+        lines.add(fit(last, gChannel, room));
+        return lines.toArray(new String[0]);
     }
 
     /** A name in its room: smaller is not an option here (one size per row), so the end goes. */
@@ -4805,27 +4957,36 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** The x of the score column. */
     private float gamesCenter() {
-        return (1000 + 500) * k;
+        return 1500 * k;
     }
 
-    /** The panel at the right of the clock: the time or state and the league, then home, crests and score, away. */
+    /**
+     * The panel at the right of the clock: each game on its own soft card, in one low row: the time or state over the
+     * league, the channels, and home, crests and score, away over the stadium.
+     */
     private void drawGames(Canvas c) {
         List<Games.Game> list = gShown;
-        if (list.isEmpty() || gTitle == null) return;
-        int n = Math.min(list.size(), Math.min(gHome.length, gScores.length));
-        float left = 1000 * k, right = CONTENT_R * k, top = 262 * k, rowH = 70 * k;
-        gamesCard.set(left, top, right, top + (84 + n * 70 + 16) * k);
+        int total = Math.min(gCount, list.size());
+        if (total == 0 || gTitle == null) return;
+        int from = Math.min(gScroll, Math.max(0, total - 1)), to = Math.min(total, from + gVisible);
+        float left = G_LEFT * k, right = CONTENT_R * k, top = G_TOP * k;
+        gamesCard.set(left, top, right, top + (G_HEAD + (to - from) * (G_ROW + G_GAP) - G_GAP + 12) * k);
         drawerCard(c, gamesCard);
         int ink = tone(L_INK, WHITE), dim = tone(L_DIM, 0xB3FFFFFF);
-        gTitle.setColor(dim);
+        gTitle.setColor(ink);
+        gRow.setColor(tone(0x0F000000, 0x17FFFFFF));   // each game on its own soft card
         gLeague.setColor(dim);
+        gChannel.setColor(ink);
+        gVenue.setColor(dim);
         gTeam.setColor(ink);
         gScore.setColor(ink);
-        c.drawText(gHeading, left + 34 * k, top + 56 * k, gTitle);
-        float cx = gamesCenter(), logo = 40 * k;
-        for (int i = 0; i < n; i++) {
+        c.drawText(gHeading, (left + right) / 2, top + 50 * k, gTitle);
+        float cx = gamesCenter(), logo = 36 * k, chX = left + G_CHANNELS * k;
+        for (int i = from; i < to; i++) {
             Games.Game g = list.get(i);
-            float y = top + 84 * k + i * rowH;
+            float y = top + (G_HEAD + (i - from) * (G_ROW + G_GAP)) * k;
+            cell.set(left + 16 * k, y, right - 16 * k, y + G_ROW * k);
+            c.drawRoundRect(cell, 18 * k, 18 * k, gRow);
             if (g.live()) {
                 gStatus.setColor(0xFFE0382E);
                 c.drawCircle(left + 40 * k, y + 18 * k, 6 * k, gDot);
@@ -4834,24 +4995,87 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 gStatus.setColor(dim);
                 c.drawText(g.status, left + 34 * k, y + 26 * k, gStatus);
             }
-            c.drawText(g.league, left + 34 * k, y + 54 * k, gLeague);
-            float base = y + 44 * k;
+            c.drawText(gLeagues[i], left + 34 * k, y + 52 * k, gLeague);
+            for (int j = 0; j < gChannels[i].length; j++) c.drawText(gChannels[i][j], chX, y + (26 + 24 * j) * k, gChannel);
+            boolean place = !gVenues[i].isEmpty();
+            float mid = y + (place ? 22 : 33) * k, base = mid + 9 * k;
             c.drawText(gHome[i], cx - 66 * k - gTeam.measureText(gHome[i]), base, gTeam);
             if (g.homeLogo != null) {
-                gLogoRect.set(cx - 58 * k, y + 14 * k, cx - 58 * k + logo, y + 14 * k + logo);
+                gLogoRect.set(cx - 56 * k, mid - logo / 2, cx - 56 * k + logo, mid + logo / 2);
                 c.drawBitmap(g.homeLogo, null, gLogoRect, gLogo);
             }
             c.drawText(gScores[i], cx + 30 * k, base + 1 * k, gScore);
             if (g.awayLogo != null) {
-                gLogoRect.set(cx + 78 * k, y + 14 * k, cx + 78 * k + logo, y + 14 * k + logo);
+                gLogoRect.set(cx + 80 * k, mid - logo / 2, cx + 80 * k + logo, mid + logo / 2);
                 c.drawBitmap(g.awayLogo, null, gLogoRect, gLogo);
             }
             c.drawText(gAway[i], cx + 128 * k, base, gTeam);
+            if (place) c.drawText(gVenues[i], cx + 30 * k, y + 56 * k, gVenue);
         }
+        boolean focused = zone == Z_GAMES && !sheetOpen && !drawerOpen;
+        if (focused) {
+            gRing.setColor(tone(L_INK, WHITE));
+            float r = 30 * k + 2 * k;
+            tmp.set(gamesCard);
+            tmp.inset(-2 * k, -2 * k);
+            c.drawRoundRect(tmp, r, r, gRing);
+        }
+        if (total > gVisible) drawGamesArrows(c, total, from, ink);
+    }
+
+    /**
+     * Outside the panel, at the right: an up and a down arrow, lit while there are more games that way, and between
+     * them a track whose thumb shows where the list is.
+     */
+    private void drawGamesArrows(Canvas c, int total, int from, int ink) {
+        float x = (CONTENT_R + 40) * k, upY = gamesCard.top + 30 * k, downY = gamesCard.bottom - 30 * k, size = 34 * k;
+        boolean up = from > 0, down = from + gVisible < total;
+        int faint = Ui.alpha(ink, 0.22f);
+        c.save();
+        c.rotate(180, x, upY);
+        Symbols.draw(getContext(), c, "chevron_down", x, upY, size, up ? ink : faint);
+        c.restore();
+        Symbols.draw(getContext(), c, "chevron_down", x, downY, size, down ? ink : faint);
+        float t0 = upY + 34 * k, t1 = downY - 34 * k;
+        if (t1 <= t0) return;
+        gTrack.setColor(faint);
+        c.drawLine(x, t0, x, t1, gTrack);
+        float span = t1 - t0, thumb = Math.max(24 * k, span * gVisible / total);
+        float at = t0 + (span - thumb) * from / Math.max(1, total - gVisible);
+        gTrack.setColor(ink);
+        c.drawLine(x, at, x, at + thumb, gTrack);
+    }
+
+    /** ▲ ▼ on the panel: one game up or down; past either end, the focus leaves it. True if it scrolled. */
+    private boolean scrollGames(int dy) {
+        int next = gScroll + dy;
+        if (next < 0 || next + gVisible > gCount) return false;
+        gScroll = next;
+        heroDirty = true;
+        heroLayer.invalidate();
+        click.move();
+        return true;
+    }
+
+    /** The panel shows (the clock is at the top and there are games). */
+    private boolean gamesShown() {
+        return clockMode() && gCount > 0;
     }
 
     private void drawClock(Canvas c) {
         float x = MARGIN * k;
+        if (!greeting.isEmpty()) {   // centered at the top, at the corner buttons' height
+            lGreeting.setColor(tone(L_INK, WHITE));
+            c.drawText(greeting, w / 2f, (L_BUTTON_CY + 20) * k, lGreeting);
+        }
+        if (!cityLine.isEmpty()) {
+            lCity.setColor(tone(L_INK, WHITE));
+            c.drawText(cityLine, x - Ui.leftBearing(lCity, cityLine), (L_DATE_BASE - 50) * k, lCity);
+        }
+        // The longest dates ("Segunda-feira, 30 de novembro de 2026") shrink a little to end before the games panel.
+        lDate.setTextSize(34 * k);
+        float dateRoom = (G_LEFT - 24) * k - x, dateWidth = lDate.measureText(dateText);
+        if (dateWidth > dateRoom) lDate.setTextSize(34 * k * dateRoom / dateWidth);
         c.drawText(dateText, x - Ui.leftBearing(lDate, dateText), L_DATE_BASE * k, lDate);
         c.drawText(clockText, x - Ui.leftBearing(lClock, clockText), L_CLOCK_BASE * k, lClock);
         HomeData.Weather wx = data.weather;
@@ -5047,9 +5271,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 // Up from an empty shelf too: move()'s older zones (the hero, the corner capsule) aren't drawn any more.
                 if (dy >= 0) return false;
                 if (!picksMode()) {
-                    // No tabs or picks: up goes to what you were watching, or to the corner buttons.
+                    // No tabs or picks: up goes to what you were watching, to the games, or to the corner buttons.
                     if (continueMode() && !watching.isEmpty()) {
                         zone = Z_WATCH;
+                    } else if (gamesShown()) {
+                        zone = Z_GAMES;
+                        heroDirty = true;
+                        heroLayer.invalidate();
                     } else if (!lightButtons.isEmpty()) {
                         zone = Z_TOP;
                         topIndex = TABS;
@@ -5093,10 +5321,28 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     zone = Z_SHELF;
                 }
                 break;
+            case Z_GAMES:
+                if (dy == 0) return true;   // nothing at its sides
+                if (scrollGames(dy)) return true;
+                heroDirty = true;   // the ring goes
+                heroLayer.invalidate();
+                if (dy > 0) {
+                    zone = Z_SHELF;
+                } else if (!lightButtons.isEmpty()) {
+                    zone = Z_TOP;
+                    topIndex = TABS;
+                } else {
+                    return true;
+                }
+                break;
             case Z_TOP:
                 if (dx != 0 && !picksMode() && topIndex + dx < TABS) return true;   // no tabs to the left
                 if (dy > 0 && !picksMode()) {
-                    zone = continueMode() && !watching.isEmpty() ? Z_WATCH : Z_SHELF;
+                    zone = continueMode() && !watching.isEmpty() ? Z_WATCH : gamesShown() ? Z_GAMES : Z_SHELF;
+                    if (zone == Z_GAMES) {
+                        heroDirty = true;
+                        heroLayer.invalidate();
+                    }
                     break;
                 }
                 if (dx != 0) {
