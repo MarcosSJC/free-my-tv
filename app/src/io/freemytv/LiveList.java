@@ -1,6 +1,7 @@
 package io.freemytv;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.util.Xml;
 
 import org.xmlpull.v1.XmlPullParser;
@@ -24,8 +25,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Live TV (this fork): the channel list (M3U) read into categories (group-title), and what's on now from its guide
@@ -35,7 +34,6 @@ import java.util.regex.Pattern;
 final class LiveList {
     static final String CACHE = "live.m3u", CACHE_FOR = "live.m3u.for";
     private static final long FRESH_MS = 6 * 3600_000L, GUIDE_FRESH_MS = 3600_000L;
-    private static final Pattern ATTR = Pattern.compile("([\\w-]+)=\"([^\"]*)\"");
 
     static final class Channel {
         String name = "", logo = "", group = "", tvgId = "", tvgName = "", url = "";
@@ -72,53 +70,99 @@ final class LiveList {
         return current != null && LiveStore.url(c).equals(currentFor) ? current : null;
     }
 
-    /** Off the UI thread. A fresh one when force or after 6 hours; the cached file when the server fails. */
+    /** Told (on the loading thread) when a newer list, fetched in the background, took the old one's place. */
+    static volatile Runnable onNewer;
+    private static final java.util.concurrent.atomic.AtomicBoolean REFRESHING = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Off the UI thread. The list read in this process, else the copy on disk, at once, however old: a list older than
+     * 6 hours is fetched again in the background (onNewer says when it's there), never waited for. Only without a copy
+     * of this address (the first time, or a new address), or with force (Menu), does this wait for the download.
+     */
     static LiveList load(Context c, boolean force) throws IOException {
         String url = LiveStore.url(c);
         if (url.isEmpty()) throw new IOException("no list");
         synchronized (LiveList.class) {
-            if (!force && current != null && url.equals(currentFor) && System.currentTimeMillis() - loadedAt < FRESH_MS) {
+            if (!force && current != null && url.equals(currentFor)) {
+                refreshIfOld(c, url);
                 return current;
             }
         }
         File cache = new File(c.getCacheDir(), CACHE), cacheFor = new File(c.getCacheDir(), CACHE_FOR);
         boolean sameList = cache.exists() && Integer.toHexString(url.hashCode()).equals(read(cacheFor));
-        // A new process (the app was updated, or Android closed it): the copy on disk while it's fresh, not a download.
-        if (!force && sameList && System.currentTimeMillis() - cache.lastModified() < FRESH_MS) {
+        if (!force && sameList) {
+            long t0 = SystemClock.elapsedRealtime();
             LiveList list = parse(new FileInputStream(cache));
+            AppLog.w("live tv: copy read in " + (SystemClock.elapsedRealtime() - t0) + " ms (" + (cache.length() / 1024) + " KB, "
+                    + list.size() + " entries)");
             if (!list.categories.isEmpty()) {
-                synchronized (LiveList.class) {
-                    current = list;
-                    currentFor = url;
-                    loadedAt = cache.lastModified();
-                }
+                keep(list, url, cache.lastModified());
+                refreshIfOld(c, url);
                 return list;
             }
         }
+        return download(c, url, sameList);
+    }
+
+    /** The list on screen is over 6 hours old: a new one in the background, one fetch at a time. */
+    private static void refreshIfOld(Context c, String url) {
+        if (System.currentTimeMillis() - loadedAt < FRESH_MS || !REFRESHING.compareAndSet(false, true)) return;
+        Context app = c.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                download(app, url, true);
+                Runnable r = onNewer;
+                if (r != null) r.run();
+            } catch (Throwable e) {   // the old list stays; the next open tries again
+                AppLog.w("live tv: background update failed (" + LiveStore.why(e instanceof Exception ? (Exception) e : new IOException()) + ")");
+            } finally {
+                REFRESHING.set(false);
+            }
+        }, "LiveListUpdate");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Downloads the list, reads it and keeps a copy; the copy (if of this address) when the server fails. */
+    private static LiveList download(Context c, String url, boolean sameList) throws IOException {
+        File cache = new File(c.getCacheDir(), CACHE), cacheFor = new File(c.getCacheDir(), CACHE_FOR);
         LiveList list;
         try {
             File tmp = new File(c.getCacheDir(), CACHE + ".tmp");
+            long t0 = SystemClock.elapsedRealtime();
             try (InputStream in = LiveStore.open(url, 30_000); OutputStream out = new FileOutputStream(tmp)) {
                 byte[] buf = new byte[64 * 1024];
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
             }
+            long t1 = SystemClock.elapsedRealtime();
             list = parse(new FileInputStream(tmp));
+            AppLog.w("live tv: list downloaded in " + (t1 - t0) + " ms (" + (tmp.length() / 1024) + " KB), read in "
+                    + (SystemClock.elapsedRealtime() - t1) + " ms (" + list.size() + " entries)");
             if (list.categories.isEmpty()) throw new IOException("empty list");
             tmp.renameTo(cache);
             try (OutputStream out = new FileOutputStream(cacheFor)) {
                 out.write(Integer.toHexString(url.hashCode()).getBytes(StandardCharsets.UTF_8));
             }
+            keep(list, url, System.currentTimeMillis());
         } catch (IOException e) {
             // The server failed: the last list from the same address, if there is one.
             if (!sameList) throw e;
             list = parse(new FileInputStream(cache));
-        }
-        synchronized (LiveList.class) {
-            current = list;
-            currentFor = url;
-            loadedAt = System.currentTimeMillis();
+            keep(list, url, cache.lastModified());
         }
         return list;
+    }
+
+    private static synchronized void keep(LiveList list, String url, long at) {
+        current = list;
+        currentFor = url;
+        loadedAt = at;
+    }
+
+    int size() {
+        int n = 0;
+        for (Category cat : categories) n += cat.channels.size();
+        return n;
     }
 
     private static String read(File f) {
@@ -142,33 +186,24 @@ final class LiveList {
                 if (line.isEmpty()) continue;
                 if (line.charAt(0) == '﻿') line = line.substring(1);
                 if (line.startsWith("#EXTM3U")) {
-                    Matcher m = ATTR.matcher(line);
-                    while (m.find()) {
-                        String key = m.group(1).toLowerCase(Locale.ROOT);
-                        if (key.equals("url-tvg") || key.equals("x-tvg-url")) {
-                            for (String g : m.group(2).split(",")) {
-                                g = g.trim();
-                                if (g.startsWith("http") && !list.guides.contains(g)) list.guides.add(g);
-                            }
+                    for (String key : new String[] {"url-tvg", "x-tvg-url"}) {
+                        String v = attr(line, line.length(), key);
+                        if (v == null) continue;
+                        for (String g : v.split(",")) {
+                            g = g.trim();
+                            if (g.startsWith("http") && !list.guides.contains(g)) list.guides.add(g);
                         }
                     }
                 } else if (line.startsWith("#EXTINF")) {
                     ch = new Channel();
                     grp = null;
-                    int comma = nameComma(line);
-                    String attrs = comma < 0 ? line : line.substring(0, comma);
+                    int comma = nameComma(line), end = comma < 0 ? line.length() : comma;
                     ch.name = comma < 0 ? "" : line.substring(comma + 1).trim();
-                    Matcher m = ATTR.matcher(attrs);
-                    while (m.find()) {
-                        String key = m.group(1).toLowerCase(Locale.ROOT), v = m.group(2).trim();
-                        switch (key) {
-                            case "tvg-id": ch.tvgId = v; break;
-                            case "tvg-name": ch.tvgName = v; break;
-                            case "tvg-logo": ch.logo = v; break;
-                            case "group-title": ch.group = v; break;
-                            default: break;
-                        }
-                    }
+                    String v;
+                    if ((v = attr(line, end, "tvg-id")) != null) ch.tvgId = v;
+                    if ((v = attr(line, end, "tvg-name")) != null) ch.tvgName = v;
+                    if ((v = attr(line, end, "tvg-logo")) != null) ch.logo = v;
+                    if ((v = attr(line, end, "group-title")) != null) ch.group = v;
                     if (ch.name.isEmpty()) ch.name = ch.tvgName;
                 } else if (line.startsWith("#EXTGRP:")) {
                     grp = line.substring(8).trim();
@@ -241,6 +276,25 @@ final class LiveList {
                 return SERIES;
             default:
                 return -1;
+        }
+    }
+
+    /**
+     * The value of key="value" before end, or null: found with indexOf, much lighter than a regular expression on each of
+     * a list's hundreds of thousands of lines. The key must start the attribute (after a space).
+     */
+    private static String attr(String line, int end, String key) {
+        int from = 0, n = key.length();
+        while (true) {
+            int at = line.indexOf(key, from);   // M3U writes its keys in lower case
+            if (at < 0 || at + n > end) return null;
+            int eq = at + n;
+            if ((at == 0 || line.charAt(at - 1) == ' ') && eq + 1 < end && line.charAt(eq) == '=' && line.charAt(eq + 1) == '"') {
+                int close = line.indexOf('"', eq + 2);
+                if (close < 0) return null;
+                return line.substring(eq + 2, close).trim();
+            }
+            from = at + 1;
         }
     }
 

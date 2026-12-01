@@ -113,8 +113,20 @@ public class LiveTvActivity extends Activity {
         load(false);
     }
 
+    /** A newer list fetched in the background: on screen as soon as it's read, the filter and group kept. */
+    private final Runnable newer = () -> runOnUiThread(() -> {
+        LiveList l = LiveList.cached(this);
+        if (!isDestroyed() && l != null && l != list) show(l, null);
+    });
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (LiveList.onNewer == newer) LiveList.onNewer = null;
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        LiveList.onNewer = newer;
         // The list's address changed in Home Settings meanwhile: read the new one.
         if (list != null && LiveList.cached(this) == null) load(false);
     }
@@ -135,6 +147,14 @@ public class LiveTvActivity extends Activity {
         LiveList now = force ? null : LiveList.cached(this);
         if (now != null) {
             show(now, null);
+            // Shown at once; an old list is fetched again in the background (onNewer brings the new one in).
+            new Thread(() -> {
+                try {
+                    LiveList.load(this, false);
+                } catch (Exception ignored) {
+                    // the list on screen stays
+                }
+            }, "LiveList").start();
             return;
         }
         int gen = ++generation;
