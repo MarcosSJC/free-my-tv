@@ -11,7 +11,7 @@ final class LiveGroups {
     private LiveGroups() {}
 
     /** The groups, in the order they show. */
-    static final String[] NAMES = {"TV Aberta", "Países", "Esporte", "Filmes e Séries", "24h"};
+    static final String[] NAMES = {"TV Aberta", "Países", "Esporte", "Filmes e Séries", "24h", "Variedades"};
     private static final int ALL_DAY = 4;   // "24h": by "24h" or "24 horas" anywhere in the name, before the others
 
     // What a name starts with (lower case, without accents), per group.
@@ -31,6 +31,7 @@ final class LiveGroups {
             "apple tv", "disney", "amazon", "prime video", "paramount"},
         {"filmes", "legendados", "hbo", "telecine"},
         {},
+        {"a fazenda", "variedades", "documentario", "documentarios", "art & music"},
     };
 
     /** The group a Channels category belongs to (its index in NAMES), or -1. */
