@@ -154,9 +154,53 @@ final class LiveList {
     }
 
     private static synchronized void keep(LiveList list, String url, long at) {
+        if (list.guides.isEmpty()) {   // no guide announced: an Xtream server's own, if the address is one
+            String g = xtreamGuide(url);
+            if (g != null) {
+                list.guides.add(g);
+                list.guessedGuide = true;
+            }
+        }
         current = list;
         currentFor = url;
         loadedAt = at;
+    }
+
+    /** The guide wasn't announced by the list but taken from its Xtream address (for the log). */
+    boolean guessedGuide;
+
+    /**
+     * An Xtream server's guide (XMLTV at /xmltv.php with the same user and password), from a list address of the kinds
+     * they give: /playlist/USER/PASS/..., or /get.php?username=USER&password=PASS. Null for any other address. Read on
+     * the TV only, and never logged (it holds the password).
+     */
+    static String xtreamGuide(String url) {
+        try {
+            java.net.URL u = new java.net.URL(url);
+            String user = null, pass = null, path = u.getPath() == null ? "" : u.getPath();
+            String[] parts = path.split("/");
+            for (int i = 0; i + 2 < parts.length; i++) {
+                if (parts[i].equals("playlist")) {
+                    user = parts[i + 1];
+                    pass = parts[i + 2];
+                    break;
+                }
+            }
+            if (user == null && path.endsWith("get.php") && u.getQuery() != null) {
+                for (String kv : u.getQuery().split("&")) {
+                    int eq = kv.indexOf('=');
+                    if (eq <= 0) continue;
+                    String k = kv.substring(0, eq), v = kv.substring(eq + 1);
+                    if (k.equals("username")) user = v;
+                    else if (k.equals("password")) pass = v;
+                }
+            }
+            if (user == null || pass == null || user.isEmpty() || pass.isEmpty()) return null;
+            String port = u.getPort() < 0 ? "" : ":" + u.getPort();
+            return u.getProtocol() + "://" + u.getHost() + port + "/xmltv.php?username=" + user + "&password=" + pass;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     int size() {
@@ -321,10 +365,16 @@ final class LiveList {
      * Off the UI thread: reads the guides and sets each channel's programme now (by tvg-id, else by name). Streams the
      * XML, keeping only what's on now, so a large guide doesn't fill the memory.
      */
-    void loadGuide() {
-        if (!hasGuide()) return;
+    synchronized void loadGuide() {   // one at a time: a second call waits, then finds it fresh and returns
+        if (hasGuide() && !guideStale()) return;
+        if (!hasGuide()) {
+            AppLog.w("live tv: the list gives no guide");
+            return;
+        }
+        long t0 = SystemClock.elapsedRealtime();
         Map<String, List<Channel>> wanted = new HashMap<>();
         for (Category cat : categories) {
+            if (cat.kind == MOVIES || cat.kind == SERIES) continue;   // films and series have no programmes
             for (Channel ch : cat.channels) {
                 for (String key : new String[] {ch.tvgId, ch.tvgName, ch.name}) {
                     if (key.isEmpty()) continue;
@@ -345,6 +395,8 @@ final class LiveList {
                 AppLog.w("live tv: guide not read (" + LiveStore.why(e) + ")");
             }
         }
+        AppLog.w("live tv: guide " + (guessedGuide ? "(Xtream's) " : "") + "read in " + (SystemClock.elapsedRealtime() - t0)
+                + " ms: " + found.size() + " of " + wanted.size() + " names with a programme now");
         if (!any) return;
         guideAt = now;
         for (Category cat : categories) for (Channel ch : cat.channels) ch.now = found.get(ch);
