@@ -138,7 +138,7 @@ final class NewsTicker extends View {
                 x = -Math.min(over, Math.max(0, now - since[i] - PAUSE) * SPEED * k / 1000f);
                 moving = true;
             }
-            float base = (29 + i * 38) * k;
+            float base = (29 + i * 36) * k;
             if (!tags[i].isEmpty()) {
                 tag.setColor(colors[i]);
                 c.drawText(tags[i], x, base, tag);

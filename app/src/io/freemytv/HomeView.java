@@ -120,7 +120,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 103;
     private static final float L_STATUS = 25, L_STATUS_GAP = 22;
     private static final String[] STATUS_SYMBOLS = {"wifi", "ethernet", "bluetooth", "usb"};
-    private static final float L_PLATTER_TOP = 814, L_TILE_H = 126;
+    private static final float L_PLATTER_TOP = 844, L_TILE_H = 126;   // this fork: 30 lower (was 814), more room above
     private static final float L_DATE_BASE = 330, L_CLOCK_BASE = 540, L_WEATHER_BASE = 626, L_QUOTES_BASE = 694;
     private static final int L_INK = 0xFF1D1D1F, L_DIM = 0xFF6E6E73, L_FAINT = 0xFF8E8E93;
     private static String[] tabs;
@@ -131,6 +131,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final int Z_TOP = 4, Z_CARDS = 5, Z_WATCH = 6;
     /** Today's games (this fork): the panel holds the focus, and the arrows scroll it. */
     private static final int Z_GAMES = 12;
+    /** The clock, weather and news on the left (this fork): a stop on the way up and down; right goes to the games. */
+    private static final int Z_INFO = 13;
+    private final RectF infoCard = new RectF();
 
     private final Activity activity;
     private final Scene scene = new Scene();
@@ -626,6 +629,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             updatePicks();      // new ones every hour
             updateSleep();
             updateTicker();     // its colors follow the night, and it hides where the quotes or what's playing show
+            if ((zone == Z_INFO || zone == Z_GAMES) && !clockMode()) {   // the clock went (picks on): the focus too
+                zone = Z_SHELF;
+                retarget(false);
+            }
             handler.postDelayed(this, 15_000);
         }
     };
@@ -882,15 +889,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
         float kk = width / 1920f;
         measure(sky, width, height);
-        measure(heroLayer, width, Math.round(790 * kk));
+        measure(heroLayer, width, Math.round(850 * kk));   // this fork: down to the shelf (the games panel ends at ~794)
         // The icons at the top left need the whole width; with them off the layer keeps its old size (the corner buttons
         // only), so the GPU still composites a small layer.
         statusWide = Prefs.statusIcons();
         measure(status, statusWide ? width : Math.round(1160 * kk), Math.round(240 * kk));
         // Sized to what they draw (the glass and its shadow; the grown tiles and their shadows): smaller layers are
         // cheaper for the GPU to composite on every frame of the drawer animation.
-        measure(platter, width, Math.round(320 * kk));
-        measure(tiles, width, Math.round(270 * kk));
+        measure(platter, width, Math.round(350 * kk));
+        measure(tiles, width, Math.round(300 * kk));
         measure(drawerLayer, width, Math.round(600 * kk));
         measure(sheetLayer, width, height);
         measure(menuLayer, width, height);
@@ -909,7 +916,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         sky.layout(0, 0, width, height);
         place(heroLayer, 0, 0);
         // The news: under the weather, from the clock's margin to just before the games panel, down to the shelf.
-        int tl = Math.round(MARGIN * kk), tt = Math.round(652 * kk), tr = Math.round((G_LEFT - 30) * kk), tb = Math.round(812 * kk);
+        int tl = Math.round(MARGIN * kk), tt = Math.round(636 * kk), tr = Math.round((G_LEFT - 30) * kk), tb = Math.round(800 * kk);
         ticker.setScale(kk);   // before layout: its fades are made at its size
         ticker.measure(MeasureSpec.makeMeasureSpec(tr - tl, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(tb - tt, MeasureSpec.EXACTLY));
         ticker.layout(tl, tt, tr, tb);
@@ -1180,8 +1187,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         ticker.setAlpha(top);
         ticker.setVisibility(tickerWanted && top > 0.002f ? VISIBLE : INVISIBLE);
         show(status, top, lift);
-        show(platter, home, lift);
-        show(tiles, home, lift);
+        float shelfShown = home * (1 - smoothstep(0.2f, 0.7f, dc));   // this fork: gone while the drawer is open
+        show(platter, shelfShown, lift);
+        show(tiles, shelfShown, lift);
         float da = home * smoothstep(0.1f, 0.6f, dc);
         drawerLayer.setTranslationY((1 - d) * shift);
         drawerLayer.setAlpha(da);
@@ -3237,7 +3245,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             closeDrawer();
             retarget(false);
         } else if (zone != Z_SHELF) {
-            if (zone == Z_GAMES) {
+            if (zone == Z_GAMES || zone == Z_INFO) {
                 heroDirty = true;
                 heroLayer.invalidate();
             }
@@ -3401,7 +3409,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void activate() {
         wake();
-        if (zone == Z_GAMES) return;   // the games panel is only read
+        if (zone == Z_GAMES || zone == Z_INFO) return;   // the games panel and the box are only read
         if (reordering) {   // TalkBack's click while moving an app: drop it
             dropReorder();
             return;
@@ -4776,6 +4784,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             titleRight = 0;
             drawClock(c);
             drawGames(c);
+            drawInfoRing(c);
             if (HomeData.coinCount() > 0 || playingTab != null) drawQuotes(c);
             return;
         }
@@ -5052,6 +5061,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         c.drawLine(x, at, x, at + thumb, gTrack);
     }
 
+    /** The box on the left, while it holds the focus: a ring around the city, the clock, the weather and the news. */
+    private void drawInfoRing(Canvas c) {
+        if (zone != Z_INFO || sheetOpen || drawerOpen || gRing == null) return;
+        // As tall as the games panel beside it: the same top, the same bottom.
+        float bottom = gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : (tickerWanted ? 800 : 652) * k;
+        infoCard.set(MARGIN * k - 28 * k, G_TOP * k, (G_LEFT - 22) * k, bottom);
+        gRing.setColor(tone(L_INK, WHITE));
+        c.drawRoundRect(infoCard, 30 * k, 30 * k, gRing);
+    }
+
     /** ▲ ▼ on the panel: one game up or down; past either end, the focus leaves it. True if it scrolled. */
     private boolean scrollGames(int dy) {
         int next = gScroll + dy;
@@ -5280,8 +5299,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     // No tabs or picks: up goes to what you were watching, to the games, or to the corner buttons.
                     if (continueMode() && !watching.isEmpty()) {
                         zone = Z_WATCH;
-                    } else if (gamesShown()) {
-                        zone = Z_GAMES;
+                    } else if (clockMode()) {
+                        zone = Z_INFO;
                         heroDirty = true;
                         heroLayer.invalidate();
                     } else if (!lightButtons.isEmpty()) {
@@ -5327,8 +5346,30 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     zone = Z_SHELF;
                 }
                 break;
+            case Z_INFO:
+                heroDirty = true;   // its ring (or the games') changes
+                heroLayer.invalidate();
+                if (dx > 0) {
+                    if (!gamesShown()) return true;
+                    zone = Z_GAMES;
+                } else if (dx < 0) {
+                    return true;
+                } else if (dy < 0) {
+                    if (lightButtons.isEmpty()) return true;
+                    zone = Z_TOP;
+                    topIndex = TABS;
+                } else {
+                    zone = Z_SHELF;
+                }
+                break;
             case Z_GAMES:
-                if (dy == 0) return true;   // nothing at its sides
+                if (dx < 0) {   // back to the box on the left
+                    zone = Z_INFO;
+                    heroDirty = true;
+                    heroLayer.invalidate();
+                    break;
+                }
+                if (dy == 0) return true;   // nothing at its right
                 if (scrollGames(dy)) return true;
                 heroDirty = true;   // the ring goes
                 heroLayer.invalidate();
@@ -5344,8 +5385,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case Z_TOP:
                 if (dx != 0 && !picksMode() && topIndex + dx < TABS) return true;   // no tabs to the left
                 if (dy > 0 && !picksMode()) {
-                    zone = continueMode() && !watching.isEmpty() ? Z_WATCH : gamesShown() ? Z_GAMES : Z_SHELF;
-                    if (zone == Z_GAMES) {
+                    zone = continueMode() && !watching.isEmpty() ? Z_WATCH : clockMode() ? Z_INFO : Z_SHELF;
+                    if (zone == Z_INFO) {
                         heroDirty = true;
                         heroLayer.invalidate();
                     }
