@@ -31,6 +31,11 @@ public class LiveTvActivity extends Activity {
     private final TextView[] filters = new TextView[LiveList.KINDS];
     private int filter;
     private final java.util.List<Integer> shown = new java.util.ArrayList<>();
+    // In Channels: the group open (LiveGroups.NAMES), or -1 for the groups and the categories outside them. A group's
+    // card is in `shown` as -(group + 1); a category as its index.
+    private int group = -1, groupAt;
+    private final int[] groupSize = new int[LiveGroups.NAMES.length];
+    private String totals = "";
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -154,8 +159,9 @@ public class LiveTvActivity extends Activity {
         }
         int channels = 0;
         for (LiveList.Category c : l.categories) channels += c.channels.size();
-        subtitle.setText(Ui.plural("plural|one:{n} category|other:{n} categories", l.categories.size()) + " · "
-                + Ui.plural("plural|one:{n} channel|other:{n} channels", channels));
+        totals = Ui.plural("plural|one:{n} category|other:{n} categories", l.categories.size()) + " · "
+                + Ui.plural("plural|one:{n} channel|other:{n} channels", channels);
+        subtitle.setText(totals);
         int[] count = new int[LiveList.KINDS];
         for (LiveList.Category c : l.categories) count[c.kind]++;
         String[] names = {Ui.tr("live|Channels"), Ui.tr("Movies"), Ui.tr("live|Series"), Ui.tr("live|Other")};
@@ -173,13 +179,26 @@ public class LiveTvActivity extends Activity {
     private void setFilter(int kind) {
         if (kind == filter && grid.getAdapter() != null) return;
         filter = kind;
+        group = -1;
         getSharedPreferences("live", MODE_PRIVATE).edit().putInt("filter", kind).apply();
         if (list != null) fill();
     }
 
     private void fill() {
         shown.clear();
-        for (int i = 0; i < list.categories.size(); i++) if (list.categories.get(i).kind == filter) shown.add(i);
+        java.util.Arrays.fill(groupSize, 0);
+        java.util.List<Integer> loose = new java.util.ArrayList<>();
+        for (int i = 0; i < list.categories.size(); i++) {
+            LiveList.Category c = list.categories.get(i);
+            if (c.kind != filter) continue;
+            int g = filter == LiveList.LIVE ? LiveGroups.of(c.label) : -1;
+            if (g >= 0) groupSize[g]++;
+            if (group >= 0 ? g == group : g < 0) loose.add(i);
+        }
+        if (group < 0) for (int g = 0; g < groupSize.length; g++) if (groupSize[g] > 0) shown.add(-(g + 1));
+        shown.addAll(loose);
+        subtitle.setText(group < 0 ? totals : LiveGroups.NAMES[group] + " · "
+                + Ui.plural("plural|one:{n} category|other:{n} categories", shown.size()) + " · " + Ui.tr("Back: the groups"));
         grid.setAdapter(new Categories(list));
         grid.setSelection(0);
         // Up from the grid lands on the chosen filter, not on whichever is above (which would switch to it).
@@ -201,7 +220,33 @@ public class LiveTvActivity extends Activity {
 
     private void openCategory(int position) {
         if (list == null || position >= shown.size()) return;
-        startActivity(new Intent(this, LiveChannelsActivity.class).putExtra(EXTRA_CATEGORY, shown.get(position)));
+        int at = shown.get(position);
+        if (at < 0) {   // a group: its categories, in the same grid
+            group = -at - 1;
+            groupAt = position;
+            fill();
+            grid.requestFocus();
+            return;
+        }
+        startActivity(new Intent(this, LiveChannelsActivity.class).putExtra(EXTRA_CATEGORY, at));
+    }
+
+    /** Back in a group: the groups again, on the one that was open. */
+    @Override public void onBackPressed() {
+        if (group >= 0) {
+            group = -1;
+            fill();
+            grid.setSelection(groupAt);
+            grid.requestFocus();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    /** The room for a card's name: the column, less the card's padding (0 before the grid's first layout). */
+    private int textWidth() {
+        int w = grid.getColumnWidth();
+        return w <= 0 ? 0 : w - 2 * LiveUi.dp(this, 12);
     }
 
     private final class Categories extends BaseAdapter {
@@ -216,7 +261,8 @@ public class LiveTvActivity extends Activity {
         }
 
         @Override public Object getItem(int position) {
-            return l.categories.get(shown.get(position));
+            int at = shown.get(position);
+            return at < 0 ? LiveGroups.NAMES[-at - 1] : l.categories.get(at);
         }
 
         @Override public long getItemId(int position) {
@@ -246,9 +292,15 @@ public class LiveTvActivity extends Activity {
                 name = t[0];
                 count = t[1];
             }
-            LiveList.Category c = l.categories.get(shown.get(position));
-            name.setText(c.label);
-            count.setText(Ui.plural("plural|one:{n} channel|other:{n} channels", c.channels.size()));
+            int at = shown.get(position);
+            if (at < 0) {   // a group
+                LiveUi.setFit(name, LiveGroups.NAMES[-at - 1], 15, 9, textWidth());
+                count.setText(Ui.plural("plural|one:{n} category|other:{n} categories", groupSize[-at - 1]) + "  ›");
+            } else {
+                LiveList.Category c = l.categories.get(at);
+                LiveUi.setFit(name, c.label, 15, 9, textWidth());
+                count.setText(Ui.plural("plural|one:{n} channel|other:{n} channels", c.channels.size()));
+            }
             LiveGrid.bind(grid, card, position);
             return card;
         }

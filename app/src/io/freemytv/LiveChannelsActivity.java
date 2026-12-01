@@ -200,7 +200,8 @@ public class LiveChannelsActivity extends Activity {
                 logo = (ImageView) card.getTag(LiveUi.R_POSITION);
             }
             LiveList.Channel ch = channels.get(position);
-            name.setText(ch.name);
+            int w = grid.getColumnWidth();
+            LiveUi.setFit(name, ch.name, 12, 8, w <= 0 ? 0 : w - 2 * LiveUi.dp(LiveChannelsActivity.this, 8));
             String on = ch.now;
             now.setText(on != null ? on : "");
             now.setVisibility(on != null ? View.VISIBLE : View.GONE);

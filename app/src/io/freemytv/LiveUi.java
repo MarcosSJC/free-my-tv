@@ -55,6 +55,28 @@ final class LiveUi {
         return t;
     }
 
+    /**
+     * Sets a fitText's text, with its largest size lowered so its longest word fits on one line: the auto-size
+     * otherwise breaks a long word ("Documentário-s") rather than shrinking the font. width: the text's room in px.
+     */
+    static void setFit(TextView t, String text, float maxSp, float minSp, int width) {
+        float sp = maxSp;
+        if (width > 0) {
+            android.text.TextPaint p = new android.text.TextPaint(t.getPaint());
+            float scale = t.getResources().getDisplayMetrics().scaledDensity;
+            for (String word : text.split("\\s+")) {
+                while (sp > minSp) {
+                    p.setTextSize(sp * scale);
+                    if (p.measureText(word) <= width) break;
+                    sp -= 0.5f;
+                }
+            }
+        }
+        t.setAutoSizeTextTypeUniformWithConfiguration(Math.round(minSp), Math.max(Math.round(minSp), (int) Math.floor(sp)), 1,
+                TypedValue.COMPLEX_UNIT_SP);
+        t.setText(text);
+    }
+
     /** The screens' heading: title and one line under it, small, so the grid gets the room. */
     static void header(Context c, android.widget.LinearLayout column, TextView title, TextView subtitle) {
         int pad = dp(c, 32);
