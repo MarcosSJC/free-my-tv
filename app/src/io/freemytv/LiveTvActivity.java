@@ -22,6 +22,8 @@ import android.widget.TextView;
  */
 public class LiveTvActivity extends Activity {
     static final String EXTRA_CATEGORY = "category";
+    /** The group the category was opened from (its picture stays behind the channels), or none. */
+    static final String EXTRA_GROUP = "group";
 
     private GridView grid;
     private TextView subtitle, message;
@@ -40,6 +42,7 @@ public class LiveTvActivity extends Activity {
     private static final int[] FILTER_COLORS = {0xFFFF5A5F, 0xFFFFB020, 0xFFB57BFF, 0xFF2EC4B6};
     private final int[] groupSize = new int[LiveGroups.NAMES.length];
     private String totals = "";
+    private View backdrop;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -101,6 +104,7 @@ public class LiveTvActivity extends Activity {
         grid.setOnItemClickListener((parent, view, position, id) -> openCategory(position));
         column.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         root.addView(column);
+        backdrop = LiveUi.addBackdrop(this, root);
         message = LiveUi.message(this);
         message.setPadding(pad * 2, 0, pad * 2, 0);
         root.addView(message, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -213,6 +217,7 @@ public class LiveTvActivity extends Activity {
         }
         if (group < 0) for (int g = 0; g < groupSize.length; g++) if (groupSize[g] > 0) shown.add(-(g + 1));
         shown.addAll(loose);
+        LiveUi.showBackdrop(backdrop, group < 0 ? null : LiveUi.groupPicture(this, LiveGroups.NAMES[group]));
         subtitle.setText(group < 0 ? totals : LiveGroups.NAMES[group] + " · "
                 + Ui.plural("plural|one:{n} category|other:{n} categories", shown.size()) + " · " + Ui.tr("Back: the groups"));
         grid.setAdapter(new Categories(list));
@@ -247,7 +252,8 @@ public class LiveTvActivity extends Activity {
             grid.requestFocus();
             return;
         }
-        startActivity(new Intent(this, LiveChannelsActivity.class).putExtra(EXTRA_CATEGORY, at));
+        startActivity(new Intent(this, LiveChannelsActivity.class).putExtra(EXTRA_CATEGORY, at)
+                .putExtra(EXTRA_GROUP, group >= 0 ? LiveGroups.NAMES[group] : null));
     }
 
     /** Back in a group: the groups again, on the one that was open. */
@@ -312,6 +318,19 @@ public class LiveTvActivity extends Activity {
                 count = t[1];
             }
             int at = shown.get(position);
+            // A group with a picture (app/assets/live-local) shows it behind its name; any other card is plain.
+            android.graphics.Bitmap picture = at < 0 ? LiveUi.groupPicture(LiveTvActivity.this, LiveGroups.NAMES[-at - 1], 480) : null;
+            int radius = LiveUi.dp(LiveTvActivity.this, 12);
+            card.setBackground(picture != null ? new LiveUi.PictureCard(picture, radius) : LiveUi.round(LiveUi.CARD, radius));
+            card.setTag(LiveUi.R_IMAGE, picture != null ? Boolean.TRUE : null);
+            card.setForeground(null);
+            float glow = picture != null ? LiveUi.dp(LiveTvActivity.this, 3) : 0;
+            name.setShadowLayer(glow, 0, glow / 2, 0xE6000000);
+            count.setShadowLayer(glow, 0, glow / 2, 0xE6000000);
+            if (picture != null) {
+                name.setTextColor(LiveUi.INK);
+                count.setTextColor(LiveUi.INK);
+            }
             if (at < 0) {   // a group
                 LiveUi.setFit(name, LiveGroups.NAMES[-at - 1], 15, 9, textWidth());
                 count.setText(Ui.plural("plural|one:{n} category|other:{n} categories", groupSize[-at - 1]) + "  ›");

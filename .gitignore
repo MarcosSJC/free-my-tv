@@ -20,3 +20,6 @@ tools/.i18n-cache.json
 
 # Live TV: the libraries tools/fetch-libs.sh fetches
 libs/
+
+# Live TV: group backgrounds kept on this computer only (logos and artwork belong to their owners)
+app/assets/live-local/

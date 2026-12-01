@@ -94,6 +94,11 @@ final class LiveUi {
 
     /** A card's look: light and a little larger when it's the selected one in a focused grid. */
     static void focusCard(View card, boolean on) {
+        if (card.getTag(R_IMAGE) != null) {   // a picture behind: it stays, the focus is a white ring
+            card.setForeground(on ? ring(card.getContext()) : null);
+            card.animate().scaleX(on ? 1.08f : 1f).scaleY(on ? 1.08f : 1f).translationZ(on ? 12 : 0).setDuration(140).start();
+            return;
+        }
         Object bg = card.getBackground();
         if (bg instanceof GradientDrawable) ((GradientDrawable) bg).setColor(on ? CARD_FOCUS : CARD);
         card.animate().scaleX(on ? 1.08f : 1f).scaleY(on ? 1.08f : 1f).translationZ(on ? 12 : 0).setDuration(140).start();
@@ -105,7 +110,134 @@ final class LiveUi {
     }
 
     /** View tag keys (any ids unique in this app: no resources needed). */
-    static final int R_TEXTS = 0x7f0f0001, R_POSITION = 0x7f0f0002;
+    static final int R_TEXTS = 0x7f0f0001, R_POSITION = 0x7f0f0002, R_IMAGE = 0x7f0f0004;
+
+    private static GradientDrawable ring(Context c) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(c, 12));
+        d.setStroke(dp(c, 3), CARD_FOCUS);
+        return d;
+    }
+
+    // MARK: - Group pictures (app/assets/live-local, kept off git: logos belong to their owners)
+
+    private static final java.util.Map<String, Bitmap> PICTURES = new java.util.HashMap<>();
+
+    /** The picture for a group ("TV Aberta" -> live-local/tv-aberta.jpg, .png or .webp), or null: full size, for the
+     *  screen's background. */
+    static Bitmap groupPicture(Context c, String group) {
+        return groupPicture(c, group, Integer.MAX_VALUE);
+    }
+
+    /** As groupPicture, decoded at most about maxWidth wide (a card needs a quarter of the screen's pixels or less). */
+    static Bitmap groupPicture(Context c, String group, int maxWidth) {
+        String slug = java.text.Normalizer.normalize(group, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                .toLowerCase(java.util.Locale.ROOT).trim().replaceAll("[^a-z0-9]+", "-");
+        String key = slug + "@" + maxWidth;
+        synchronized (PICTURES) {
+            if (PICTURES.containsKey(key)) return PICTURES.get(key);
+        }
+        Bitmap b = null;
+        for (String ext : new String[] {".jpg", ".png", ".webp"}) {
+            String file = "live-local/" + slug + ext;
+            try (InputStream in = c.getAssets().open(file)) {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeStream(in, null, o);
+                o.inJustDecodeBounds = false;
+                o.inSampleSize = 1;
+                while (o.outWidth / (o.inSampleSize * 2) >= maxWidth) o.inSampleSize *= 2;
+                try (InputStream again = c.getAssets().open(file)) {
+                    b = BitmapFactory.decodeStream(again, null, o);
+                }
+                if (b != null) break;
+            } catch (java.io.IOException | OutOfMemoryError e) {
+                // not this one
+            }
+        }
+        synchronized (PICTURES) {
+            PICTURES.put(key, b);
+        }
+        return b;
+    }
+
+    /**
+     * The whole screen's background, behind everything (index 0 of root): a group's picture, softly blurred (Android
+     * 12+) and darkened so the cards and text read on it. Hidden until showBackdrop gives it a picture.
+     */
+    static View addBackdrop(Context c, android.widget.FrameLayout root) {
+        android.widget.FrameLayout holder = new android.widget.FrameLayout(c);
+        ImageView image = new ImageView(c);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {   // hides the upscaling of a picture smaller than the screen
+            float r = dp(c, 3);
+            image.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP));
+        }
+        holder.addView(image, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        View shade = new View(c);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {0xF00B0E14, 0xA60B0E14, 0xA60B0E14, 0xE60B0E14}));
+        holder.addView(shade, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        holder.setVisibility(View.GONE);
+        root.addView(holder, 0, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        return holder;
+    }
+
+    /** Shows picture behind the screen, or the plain background with null. */
+    static void showBackdrop(View holder, Bitmap picture) {
+        ImageView image = (ImageView) ((android.widget.FrameLayout) holder).getChildAt(0);
+        image.setImageBitmap(picture);
+        holder.setVisibility(picture != null ? View.VISIBLE : View.GONE);
+    }
+
+    /** A card's background from a picture: cut to the card's shape (centered), rounded, darker at the top and bottom
+     *  so the white name and count read on it. */
+    static final class PictureCard extends android.graphics.drawable.Drawable {
+        private final Bitmap bitmap;
+        private final float radius;
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG
+                | android.graphics.Paint.FILTER_BITMAP_FLAG);
+        private final android.graphics.Paint shade = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+
+        PictureCard(Bitmap bitmap, float radius) {
+            this.bitmap = bitmap;
+            this.radius = radius;
+        }
+
+        @Override protected void onBoundsChange(android.graphics.Rect b) {
+            rect.set(b);
+            android.graphics.BitmapShader shader = new android.graphics.BitmapShader(bitmap,
+                    android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+            float scale = Math.max(b.width() / (float) bitmap.getWidth(), b.height() / (float) bitmap.getHeight());
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.setScale(scale, scale);
+            m.postTranslate(b.left + (b.width() - bitmap.getWidth() * scale) / 2,
+                    b.top + (b.height() - bitmap.getHeight() * scale) / 2);
+            shader.setLocalMatrix(m);
+            paint.setShader(shader);
+            shade.setShader(new android.graphics.LinearGradient(0, b.top, 0, b.bottom,
+                    new int[] {0xB0000000, 0x10000000, 0x10000000, 0xB0000000}, new float[] {0f, 0.42f, 0.6f, 1f},
+                    android.graphics.Shader.TileMode.CLAMP));
+        }
+
+        @Override public void draw(android.graphics.Canvas c) {
+            c.drawRoundRect(rect, radius, radius, paint);
+            c.drawRoundRect(rect, radius, radius, shade);
+        }
+
+        @Override public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) {
+            paint.setColorFilter(filter);
+        }
+
+        @Override public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
 
     static TextView message(Context c) {
         TextView t = text(c, 22, DIM, false);

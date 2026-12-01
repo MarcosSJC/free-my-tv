@@ -67,6 +67,8 @@ public class LiveChannelsActivity extends Activity {
         });
         column.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         root.addView(column);
+        String from = getIntent().getStringExtra(LiveTvActivity.EXTRA_GROUP);
+        if (from != null) LiveUi.showBackdrop(LiveUi.addBackdrop(this, root), LiveUi.groupPicture(this, from));
         message = LiveUi.message(this);
         root.addView(message, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
