@@ -916,7 +916,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         sky.layout(0, 0, width, height);
         place(heroLayer, 0, 0);
         // The news: under the weather, from the clock's margin to just before the games panel, down to the shelf.
-        int tl = Math.round(MARGIN * kk), tt = Math.round(636 * kk), tr = Math.round((G_LEFT - 30) * kk), tb = Math.round(800 * kk);
+        int tl = Math.round((MARGIN - 36) * kk), tt = Math.round(652 * kk), tr = Math.round((G_LEFT - 30) * kk), tb = Math.round(820 * kk);
         ticker.setScale(kk);   // before layout: its fades are made at its size
         ticker.measure(MeasureSpec.makeMeasureSpec(tr - tl, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(tb - tt, MeasureSpec.EXACTLY));
         ticker.layout(tl, tt, tr, tb);
@@ -5065,8 +5065,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void drawInfoRing(Canvas c) {
         if (zone != Z_INFO || sheetOpen || drawerOpen || gRing == null) return;
         // As tall as the games panel beside it: the same top, the same bottom.
-        float bottom = gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : (tickerWanted ? 800 : 652) * k;
-        infoCard.set(MARGIN * k - 28 * k, G_TOP * k, (G_LEFT - 22) * k, bottom);
+        float bottom = gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : (tickerWanted ? 820 : 652) * k;
+        if (tickerWanted) bottom = Math.max(bottom, 818 * k);   // the news' last line inside it
+        infoCard.set((MARGIN - 56) * k, G_TOP * k, (G_LEFT - 22) * k, bottom);   // the news start 36 px left of the rest
         gRing.setColor(tone(L_INK, WHITE));
         c.drawRoundRect(infoCard, 30 * k, 30 * k, gRing);
     }
