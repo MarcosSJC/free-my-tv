@@ -333,7 +333,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private float k = 1;
     // Today's games (this fork): a panel at the right of the clock (Games, ESPN's scoreboard).
     private final Games games = Games.get();
-    // Recent news under the weather (News: Google News for Brazil), in its own small view (NewsTicker) that slides.
+    // Recent news in a band above the app shelf (News: Google News for Brazil), in its own small view (NewsTicker).
     private final News news = News.get();
     private final NewsTicker ticker;
     private boolean tickerWanted;   // the clock shows and there's room: updateMotion hides it while the drawer covers
@@ -915,8 +915,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float kk = width / 1920f;
         sky.layout(0, 0, width, height);
         place(heroLayer, 0, 0);
-        // The news: under the weather, from the clock's margin to just before the games panel, down to the shelf.
-        int tl = Math.round((MARGIN - 36) * kk), tt = Math.round(652 * kk), tr = Math.round((G_LEFT - 30) * kk), tb = Math.round(820 * kk);
+        // One band across the screen, between the widgets (down to ~794) and the app shelf (from ~852).
+        int tl = Math.round((MARGIN - 20) * kk), tt = Math.round(800 * kk), tr = Math.round((CONTENT_R + 20) * kk), tb = Math.round(846 * kk);
         ticker.setScale(kk);   // before layout: its fades are made at its size
         ticker.measure(MeasureSpec.makeMeasureSpec(tr - tl, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(tb - tt, MeasureSpec.EXACTLY));
         ticker.layout(tl, tt, tr, tb);
@@ -5065,9 +5065,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void drawInfoRing(Canvas c) {
         if (zone != Z_INFO || sheetOpen || drawerOpen || gRing == null) return;
         // As tall as the games panel beside it: the same top, the same bottom.
-        float bottom = gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : (tickerWanted ? 820 : 652) * k;
-        if (tickerWanted) bottom = Math.max(bottom, 818 * k);   // the news' last line inside it
-        infoCard.set((MARGIN - 56) * k, G_TOP * k, (G_LEFT - 22) * k, bottom);   // the news start 36 px left of the rest
+        float bottom = gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : 652 * k;
+        infoCard.set((MARGIN - 28) * k, G_TOP * k, (G_LEFT - 22) * k, bottom);
         gRing.setColor(tone(L_INK, WHITE));
         c.drawRoundRect(infoCard, 30 * k, 30 * k, gRing);
     }
