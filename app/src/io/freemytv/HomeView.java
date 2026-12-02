@@ -344,7 +344,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String cityLine = "";
     private Paint gTitle, gStatus, gLeague, gChannel, gVenue, gTeam, gScore, gLogo, gDot, gRow, gRing, gTrack;
     private final RectF gamesCard = new RectF(), gLogoRect = new RectF();
-    private Paint gTint, gAdd;   // this fork: the sky over the games panel by day
+    private Paint gTint, gAdd, gGlow;   // this fork: the sky over the games panel by day
     private float gTintTop = -1, gTintBottom = -1, gTintDay = -1;
     private List<Games.Game> gShown = java.util.Collections.emptyList();
     private String[] gHome = new String[0], gAway = new String[0], gScores = new String[0], gLeagues = new String[0];
@@ -5051,6 +5051,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 gTint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY));
                 gAdd = new Paint(Paint.ANTI_ALIAS_FLAG);
                 gAdd.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD));
+                gGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                gGlow.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD));
             }
             float day = 1 - night, pTop = gamesCard.top, pBottom = gamesCard.bottom;
             if (pTop != gTintTop || pBottom != gTintBottom || day != gTintDay) {   // made again only when these change
@@ -5059,10 +5061,28 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 gTintDay = day;
                 int[] t = skyShift(pTop / h, day), b = skyShift(pBottom / h, day);
                 gTint.setShader(new LinearGradient(0, pTop, 0, pBottom, t[0], b[0], Shader.TileMode.CLAMP));
-                gAdd.setShader(new LinearGradient(0, pTop, 0, pBottom, t[1], b[1], Shader.TileMode.CLAMP));
+                // The glass already shows some of the sky behind it, which leaves the panel bluer than the preview:
+                // a little red back, more towards the bottom (measured on the TV against the preview).
+                gAdd.setShader(new LinearGradient(0, pTop, 0, pBottom, warm(t[1], pTop / h, day), warm(b[1], pBottom / h, day),
+                        Shader.TileMode.CLAMP));
+                // And the preview's soft light from the top left reaches the panel's left side.
+                int[] glow = new int[5];
+                float[] at = {0, 0.25f, 0.5f, 0.75f, 1};
+                for (int i = 0; i < 5; i++) {
+                    float g = (float) Math.exp(-4 * at[i] * at[i]) * day;
+                    glow[i] = 0xFF000000 | Math.round(10 * g) << 16 | Math.round(8 * g) << 8;
+                }
+                glow[4] = 0xFF000000;
+                android.graphics.RadialGradient rg = new android.graphics.RadialGradient(0, 0, 1400 * k, glow, at, Shader.TileMode.CLAMP);
+                android.graphics.Matrix mx = new android.graphics.Matrix();
+                mx.setScale(1, 0.6f);
+                mx.postTranslate(500 * k, 150 * k);
+                rg.setLocalMatrix(mx);
+                gGlow.setShader(rg);
             }
             c.drawRoundRect(gamesCard, 30 * k, 30 * k, gTint);
             c.drawRoundRect(gamesCard, 30 * k, 30 * k, gAdd);
+            c.drawRoundRect(gamesCard, 30 * k, 30 * k, gGlow);
         }
         boolean focused = zone == Z_GAMES && !sheetOpen && !drawerOpen;
         if (focused) {
@@ -5112,6 +5132,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      * This fork: at height y (0 to 1), what turns the old gray background into the sky: a colour to multiply by and one
      * to add (each channel), eased toward no change as the day fades out.
      */
+    /** This fork: the red that the games panel lacks by day at height y (0..1), added to an ADD color. */
+    private static int warm(int add, float y, float day) {
+        int r = Math.min(255, ((add >> 16) & 255) + Math.round(Math.max(0, -2.4f + 16.8f * y) * day));
+        return (add & 0xFF00FFFF) | r << 16;
+    }
+
     private static int[] skyShift(float y, float day) {
         int sky = blend(DAY_TOP, DAY_BOTTOM, y), gray = blend(0xFFF5F5F7, 0xFFE2E2E7, y);
         int mul = 0xFF000000, add = 0xFF000000;
