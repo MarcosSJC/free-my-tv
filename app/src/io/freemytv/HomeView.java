@@ -352,15 +352,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** Centered at the top (this fork): good morning, afternoon, evening or "madrugada", by the hour. */
     private String greeting = "";
     private Paint lGreeting;
-    // This fork: the sentence at the top ("Boa tarde, hoje é …. São"), the time's two tiles, the weather line under it.
-    private String topLine = "", clockHours = "", clockMinutes = "";
-    private Paint lTile, lTileText, lForecast;
     /** "Off in 42 min" next to the round buttons while the sleep timer runs (Settings > Sleep Timer); "" otherwise. */
     private String sleepText = "";
     private long weatherLineAt = -1;
     private int weatherLinePrefs = -1;
     private String weatherLineLanguage = "";
-    private String weatherLineCity = "", forecastLead = "";   // this fork
     private long clockMinute = -1;
     private boolean okDown, backDown;
     private float touchX, touchY;
@@ -988,11 +984,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lTip.setTextAlign(Paint.Align.CENTER);
         lDate = Ui.text(Ui.semibold, 34 * k, L_DIM);
         lCity = Ui.text(Ui.semibold, 34 * k, L_INK);
-        lGreeting = Ui.text(Ui.displaySemibold, 40 * k, L_INK);
-        lTile = new Paint(Paint.ANTI_ALIAS_FLAG);
-        lTileText = Ui.numbers(Ui.displaySemibold, 42 * k, WHITE);
-        lTileText.setTextAlign(Paint.Align.CENTER);
-        lForecast = Ui.text(Ui.medium, 28 * k, L_DIM);
+        lGreeting = Ui.text(Ui.displaySemibold, 56 * k, L_INK);
+        lGreeting.setTextAlign(Paint.Align.CENTER);
         lClock = Ui.numbers(Ui.light, 200 * k, L_INK);
         lClock.setLetterSpacing(-0.01f);
         lWeather = Ui.text(Ui.medium, 34 * k, L_DIM);
@@ -1259,13 +1252,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         String date = Ui.datePattern("format|EEEE, MMMM d, yyyy").format(now);
         dateText = date.isEmpty() ? date : date.substring(0, 1).toUpperCase(Ui.locale()) + date.substring(1);
         greeting = greeting(now);
-        // This fork: one sentence at the top, the time after it in two flip-clock tiles.
-        int colon = clockText.indexOf(':');
-        clockHours = colon < 0 ? clockText : clockText.substring(0, colon);
-        clockMinutes = colon < 0 ? "" : clockText.substring(colon + 1);
-        boolean one = clockHours.equals("0") || clockHours.equals("00") || clockHours.equals("1") || clockHours.equals("01");
-        topLine = (one ? Ui.trf("clock1|{greeting}, today is {date}. It's", "greeting", greeting, "date", date)
-                : Ui.trf("clock|{greeting}, today is {date}. It's", "greeting", greeting, "date", date)) + " ";
         return true;
     }
 
@@ -5102,83 +5088,35 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void drawClock(Canvas c) {
-        // This fork: everything in the top bar, between the network icon and the corner buttons. First line, the
-        // sentence and the time in two flip-clock tiles; second, the city and the weather. The left side stays free.
-        float left = 150 * k, right = (lightButtons.isEmpty() ? CONTENT_R * k : topRects[TABS].left) - 28 * k;
-        float room = right - left, mid = (left + right) / 2, cy = L_BUTTON_CY * k;
-        lGreeting.setTextSize(40 * k);
-        lTileText.setTextSize(42 * k);
-        float pad = 7 * k, gap = 14 * k;
-        float lead = lGreeting.measureText(topLine), hw = lTileText.measureText(clockHours) + 2 * pad,
-                mw = clockMinutes.isEmpty() ? 0 : lTileText.measureText(clockMinutes) + 2 * pad;
-        float total = lead + hw + (mw > 0 ? gap + mw : 0);
-        if (total > room) {   // long dates shrink a little rather than reach the buttons
-            float f = room / total;
-            lGreeting.setTextSize(40 * k * f);
-            lTileText.setTextSize(42 * k * f);
-            pad *= f;
-            gap *= f;
-            lead *= f;
-            hw *= f;
-            mw *= f;
-            total = room;
+        float x = MARGIN * k;
+        if (!greeting.isEmpty()) {   // centered at the top, at the corner buttons' height
+            lGreeting.setColor(tone(L_INK, WHITE));
+            c.drawText(greeting, w / 2f, (L_BUTTON_CY + 20) * k, lGreeting);
         }
-        float x = mid - total / 2, base = cy - 5 * k;
-        int ink = tone(L_INK, WHITE);
-        lGreeting.setColor(ink);
-        c.drawText(topLine, x, base, lGreeting);
-        x += lead;
-        // The tiles: dark on the light day, light at night; a hairline across the middle, as on a flip clock.
-        float top = cy - 47 * k, bottom = cy + 7 * k, half = (top + bottom) / 2, r = 9 * k;
-        lTile.setColor(tone(0xFF1E2026, 0xFFEDEDF0));
-        lTileText.setColor(tone(WHITE, 0xFF1E2026));
-        tmp.set(x, top, x + hw, bottom);
-        c.drawRoundRect(tmp, r, r, lTile);
-        c.drawText(clockHours, x + hw / 2, half + Ui.halfCap(lTileText), lTileText);
-        c.drawRect(x, half - 1 * k, x + hw, half + 1 * k, lTile);
-        if (mw > 0) {
-            x += hw;
-            lTileText.setColor(ink);
-            c.drawText(":", x + gap / 2, half + Ui.halfCap(lTileText), lTileText);
-            lTileText.setColor(tone(WHITE, 0xFF1E2026));
-            x += gap;
-            tmp.set(x, top, x + mw, bottom);
-            c.drawRoundRect(tmp, r, r, lTile);
-            c.drawText(clockMinutes, x + mw / 2, half + Ui.halfCap(lTileText), lTileText);
-            c.drawRect(x, half - 1 * k, x + mw, half + 1 * k, lTile);
+        if (!cityLine.isEmpty()) {
+            lCity.setColor(tone(L_INK, WHITE));
+            c.drawText(cityLine, x - Ui.leftBearing(lCity, cityLine), (L_DATE_BASE - 50) * k, lCity);
         }
+        // The longest dates ("Segunda-feira, 30 de novembro de 2026") shrink a little to end before the games panel.
+        lDate.setTextSize(34 * k);
+        float dateRoom = (G_LEFT - 24) * k - x, dateWidth = lDate.measureText(dateText);
+        if (dateWidth > dateRoom) lDate.setTextSize(34 * k * dateRoom / dateWidth);
+        c.drawText(dateText, x - Ui.leftBearing(lDate, dateText), L_DATE_BASE * k, lDate);
+        c.drawText(clockText, x - Ui.leftBearing(lClock, clockText), L_CLOCK_BASE * k, lClock);
         HomeData.Weather wx = data.weather;
         if (!Prefs.weather() || Double.isNaN(wx.temp)) return;
-        if (data.weatherAt != weatherLineAt || Prefs.version != weatherLinePrefs || !Ui.language.equals(weatherLineLanguage)
-                || !cityLine.equals(weatherLineCity)) {
+        if (data.weatherAt != weatherLineAt || Prefs.version != weatherLinePrefs || !Ui.language.equals(weatherLineLanguage)) {
             weatherLineAt = data.weatherAt;
             weatherLinePrefs = Prefs.version;
             weatherLineLanguage = Ui.language;
-            weatherLineCity = cityLine;
-            forecastLead = (cityLine.isEmpty() ? Ui.tr("weather|The forecast is:")
-                    : Ui.trf("weather|In {city} the forecast is:", "city", cityLine)) + "  ";
-            weatherLine = Ui.trf("weather|{temp} {condition}, high {max} and low {min}", "temp", HomeData.degrees(wx.temp),
-                    "condition", HomeData.condition(wx.code, wx.isDay), "max", HomeData.degrees(wx.max),
-                    "min", HomeData.degrees(wx.min));
+            weatherLine = HomeData.degrees(wx.temp) + "  " + HomeData.condition(wx.code, wx.isDay) + "   "
+                    + HomeData.highLow(wx, "  ");
         }
-        lForecast.setTextSize(28 * k);
-        float size = 34 * k, sgap = 10 * k;
+        float size = 40 * k, base = L_WEATHER_BASE * k;
         String symbol = Symbols.weather(wx.code, wx.isDay);
         float sw = Symbols.width(getContext(), symbol, size);
-        float w1 = lForecast.measureText(forecastLead), w2 = lForecast.measureText(weatherLine), all = w1 + sw + sgap + w2;
-        if (all > room) {
-            float f = room / all;
-            lForecast.setTextSize(28 * k * f);
-            w1 *= f;
-            w2 *= f;
-            all = room;
-        }
-        float fx = mid - all / 2, fb = cy + 49 * k;
-        int dim = tone(L_DIM, 0xB3FFFFFF);
-        lForecast.setColor(dim);
-        c.drawText(forecastLead, fx, fb, lForecast);
-        Symbols.draw(getContext(), c, symbol, fx + w1 + sw / 2, fb - Ui.halfCap(lForecast), size, dim);
-        c.drawText(weatherLine, fx + w1 + sw + sgap, fb, lForecast);
+        Symbols.draw(getContext(), c, symbol, x + sw / 2, base - Ui.halfCap(lWeather), size, lWeather.getColor());
+        c.drawText(weatherLine, x + sw + 16 * k, base, lWeather);
     }
 
     /**
@@ -5361,8 +5299,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     // No tabs or picks: up goes to what you were watching, to the games, or to the corner buttons.
                     if (continueMode() && !watching.isEmpty()) {
                         zone = Z_WATCH;
-                    } else if (clockMode() && gamesShown()) {   // this fork: no box on the left, the games
-                        zone = Z_GAMES;
+                    } else if (clockMode()) {
+                        zone = Z_INFO;
                         heroDirty = true;
                         heroLayer.invalidate();
                     } else if (!lightButtons.isEmpty()) {
@@ -5425,7 +5363,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 }
                 break;
             case Z_GAMES:
-                if (dx < 0) return true;   // nothing at its left (this fork: the clock moved to the top)
+                if (dx < 0) {   // back to the box on the left
+                    zone = Z_INFO;
+                    heroDirty = true;
+                    heroLayer.invalidate();
+                    break;
+                }
                 if (dy == 0) return true;   // nothing at its right
                 if (scrollGames(dy)) return true;
                 heroDirty = true;   // the ring goes
@@ -5442,8 +5385,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case Z_TOP:
                 if (dx != 0 && !picksMode() && topIndex + dx < TABS) return true;   // no tabs to the left
                 if (dy > 0 && !picksMode()) {
-                    zone = continueMode() && !watching.isEmpty() ? Z_WATCH : clockMode() && gamesShown() ? Z_GAMES : Z_SHELF;
-                    if (zone == Z_GAMES) {
+                    zone = continueMode() && !watching.isEmpty() ? Z_WATCH : clockMode() ? Z_INFO : Z_SHELF;
+                    if (zone == Z_INFO) {
                         heroDirty = true;
                         heroLayer.invalidate();
                     }
