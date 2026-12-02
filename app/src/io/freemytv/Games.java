@@ -8,6 +8,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -96,12 +97,25 @@ final class Games {
         return false;
     }
 
-    /** Loads off the UI thread, then calls changed (on that thread) if the list changed. One load at a time. */
-    void refresh(Runnable changed) {
+    private File dir;
+    private boolean restored;
+
+    /**
+     * Loads off the UI thread, then calls changed (on that thread) if the list changed. One load at a time. The first
+     * time in a process, the last list kept on disk shows at once (its times and states made again for now), before
+     * the network is asked: the panel no longer waits seconds for ESPN after the home screen starts.
+     */
+    void refresh(Context context, Runnable changed) {
         if (!busy.compareAndSet(false, true)) return;
+        if (dir == null) dir = context.getApplicationContext().getCacheDir();
         Thread t = new Thread(() -> {
             try {
+                if (!restored) {
+                    restored = true;
+                    if (restore() && pick(System.currentTimeMillis())) changed.run();
+                }
                 if (load()) changed.run();
+                keep();
             } catch (Throwable e) {   // never take the home screen down: :home's watchdog counts its crashes
                 AppLog.w("games: " + e.getClass().getSimpleName());
             } finally {
@@ -164,7 +178,7 @@ final class Games {
                 listingsDay = day;
             }
         }
-        for (Game g : week.values()) g.channels = channels(g);
+        if (!listings.isEmpty()) for (Game g : week.values()) g.channels = channels(g);   // else the kept ones stay
         return pick(now);
     }
 
@@ -403,10 +417,19 @@ final class Games {
             if (logos.containsKey(id)) return logos.get(id);
         }
         Bitmap b = null;
+        File kept = dir == null ? null : new File(dir, "crest-" + id.replaceAll("[^0-9A-Za-z]", "") + ".png");
         try {
-            String path = url.substring("https://a.espncdn.com".length());
-            byte[] data = bytes("https://a.espncdn.com/combiner/i?img=" + path + "&h=80&w=80");
-            b = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (kept != null && kept.length() > 0) b = BitmapFactory.decodeFile(kept.getPath());   // crests don't change
+            if (b == null) {
+                String path = url.substring("https://a.espncdn.com".length());
+                byte[] data = bytes("https://a.espncdn.com/combiner/i?img=" + path + "&h=80&w=80");
+                b = BitmapFactory.decodeByteArray(data, 0, data.length);
+                if (b != null && kept != null) {
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(kept)) {
+                        out.write(data);
+                    }
+                }
+            }
         } catch (Exception | OutOfMemoryError e) {
             // no crest: the name alone
         }
@@ -414,6 +437,81 @@ final class Games {
             logos.put(id, b);
         }
         return b;
+    }
+
+    // MARK: - The last week's games, on disk (this fork): shown at once when the home screen starts again
+
+    private static final String KEPT = "games.json";
+
+    /** The week as read last, with when; written after each load. */
+    private void keep() {
+        if (dir == null || week.isEmpty()) return;
+        try {
+            JSONArray all = new JSONArray();
+            for (Game g : week.values()) {
+                JSONObject o = new JSONObject();
+                o.put("id", g.id).put("league", g.league).put("home", g.home).put("away", g.away)
+                        .put("homeScore", g.homeScore).put("awayScore", g.awayScore).put("state", g.state).put("type", g.type)
+                        .put("detail", g.detail).put("homeId", g.homeId).put("awayId", g.awayId)
+                        .put("homeLogoUrl", g.homeLogoUrl).put("awayLogoUrl", g.awayLogoUrl).put("channels", g.channels)
+                        .put("venue", g.venue).put("start", g.start);
+                all.put(o);
+            }
+            JSONObject root = new JSONObject().put("at", weekAt).put("games", all);
+            File tmp = new File(dir, KEPT + ".tmp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            tmp.renameTo(new File(dir, KEPT));
+        } catch (Exception e) {
+            AppLog.w("games: not kept (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    /** The kept week, if there is one from the last 7 days. True if it gave games. */
+    private boolean restore() {
+        File f = dir == null ? null : new File(dir, KEPT);
+        if (f == null || !f.exists()) return false;
+        try {
+            byte[] data = new byte[(int) f.length()];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                int got = 0;
+                for (int n; got < data.length && (n = in.read(data, got, data.length - got)) > 0; ) got += n;
+            }
+            JSONObject root = new JSONObject(new String(data, StandardCharsets.UTF_8));
+            long at = root.optLong("at");
+            if (System.currentTimeMillis() - at > WEEK_MS) return false;
+            JSONArray all = root.getJSONArray("games");
+            Map<String, Game> got = new HashMap<>();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject o = all.getJSONObject(i);
+                Game g = new Game();
+                g.id = o.getString("id");
+                g.league = o.optString("league");
+                g.home = o.optString("home");
+                g.away = o.optString("away");
+                g.homeScore = o.optString("homeScore");
+                g.awayScore = o.optString("awayScore");
+                g.state = o.optString("state", "pre");
+                g.type = o.optString("type");
+                g.detail = o.optString("detail");
+                g.homeId = o.optString("homeId", null);
+                g.awayId = o.optString("awayId", null);
+                g.homeLogoUrl = o.optString("homeLogoUrl", null);
+                g.awayLogoUrl = o.optString("awayLogoUrl", null);
+                g.channels = o.optString("channels");
+                g.venue = o.optString("venue");
+                g.start = o.optLong("start");
+                got.put(g.id, g);
+            }
+            if (got.isEmpty()) return false;
+            week.putAll(got);
+            weekAt = at;   // the month pages are asked again only once it's 3 hours old
+            return true;
+        } catch (Exception e) {
+            AppLog.w("games: kept list not read (" + e.getClass().getSimpleName() + ")");
+            return false;
+        }
     }
 
     private static String fetch(String url) throws IOException {

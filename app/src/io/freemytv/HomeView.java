@@ -4872,7 +4872,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         @Override public void run() {
             handler.removeCallbacks(this);
             if (!running) return;
-            if (clockMode()) games.refresh(() -> post(HomeView.this::gamesChanged));
+            if (clockMode()) games.refresh(getContext(), () -> post(HomeView.this::gamesChanged));
             handler.postDelayed(this, games.busyMinute() ? 60_000 : 15 * 60_000);
         }
     };
