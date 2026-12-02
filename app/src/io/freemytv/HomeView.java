@@ -224,7 +224,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final RectF[] cardRects = new RectF[Recs.MAX_CARDS];
     private final List<HomeApps.Item> lightButtons = new ArrayList<>();
     private Paint lTitle, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lClockQuote;
-    private Shader lightGradient;
+    private Shader lightGradient, dayGlow, nightGlow;
+    // This fork's background colours (the glow over each is drawn apart).
+    private static final int DAY_TOP = 0xFFDCEBFF, DAY_BOTTOM = 0xFFEFE6FF, NIGHT_TOP = 0xFF0E1A3D, NIGHT_BOTTOM = 0xFF060A18;
     // Continue Watching: the background takes the focused card's colour (worked out once per picture, WatchArt), easing
     // from one to the next. Drawn as a plain fill under a fixed shade, so a colour change creates nothing per frame.
     // Until the first picture's colour is in (a cold start reads the list and the pictures), the tint is a cool grey,
@@ -991,6 +993,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lWeather = Ui.text(Ui.medium, 34 * k, L_DIM);
         lClockQuote = Ui.numbers(Ui.medium, 28 * k, L_DIM);
         lightGradient = tintShade = null;
+        dayGlow = nightGlow = null;
         buttonPaint = Ui.text(Ui.semibold, 29 * k, INK);
         capsuleText = Ui.numbers(Ui.medium, 29 * k, 0xF2FFFFFF);
         tipPaint = Ui.text(Ui.semibold, 25 * k, 0xF2FFFFFF);
@@ -1404,7 +1407,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** The plain background's colour at height y (0 = top, 1 = bottom), as drawLightSky draws it. */
     private int plainAt(float y, int card) {
-        if (!continueMode()) return blend(0xFFEBEBF0, 0xFF141416, night);
+        if (!continueMode()) return blend(blend(DAY_TOP, DAY_BOTTOM, y), blend(NIGHT_TOP, NIGHT_BOTTOM, y), night);
         return blend(tintColor(card), 0xFF000000, 0.2f * y);   // under drawTint's shade
     }
 
@@ -4690,8 +4693,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         // Drawer open: the background lightens (by day) or darkens (at night), as a filter on the drawing itself.
         android.graphics.ColorFilter v = veil(tone(0.32f, 0.42f) * Ui.clamp(drawer.value), blend(0xFFFFFFFF, 0xFF000000, night));
         if (bgTo == null || (fading && bgFrom == null)) {
-            if (lightGradient == null) lightGradient = Ui.gradient(h, 0xFFF5F5F7, 0xFFE2E2E7);
-            if (nightGradient == null) nightGradient = Ui.gradient(h, 0xFF1C1C1E, 0xFF0B0B0D);
+            // This fork: a sky by day (light blue to lilac, a soft light at the top left) and a deep blue at night
+            // (navy to near black, a blue glow at the top right), instead of plain gray and black.
+            if (lightGradient == null) lightGradient = Ui.gradient(h, DAY_TOP, DAY_BOTTOM);
+            if (nightGradient == null) nightGradient = Ui.gradient(h, NIGHT_TOP, NIGHT_BOTTOM);
+            if (dayGlow == null) {
+                dayGlow = new android.graphics.RadialGradient(500 * k, 150 * k, 700 * k, 0x59FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
+                nightGlow = new android.graphics.RadialGradient(1500 * k, 200 * k, 800 * k, 0x592A4C9C, 0x002A4C9C, Shader.TileMode.CLAMP);
+            }
             fill.setColorFilter(v);
             fill.setColor(0xFF000000);
             if (continueMode()) {
@@ -4699,10 +4708,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             } else if (night < 0.999f) {
                 fill.setShader(lightGradient);
                 c.drawRect(screen, fill);
+                fill.setShader(dayGlow);
+                c.drawRect(screen, fill);
             }
             if (night > 0.001f && !continueMode()) {
-                fill.setShader(nightGradient);
                 fill.setAlpha(Math.round(255 * night));
+                fill.setShader(nightGradient);
+                c.drawRect(screen, fill);
+                fill.setShader(nightGlow);
                 c.drawRect(screen, fill);
                 fill.setAlpha(255);
             }
