@@ -110,11 +110,18 @@ final class Games {
         if (dir == null) dir = context.getApplicationContext().getCacheDir();
         Thread t = new Thread(() -> {
             try {
+                long t0 = android.os.SystemClock.elapsedRealtime();
                 if (!restored) {
                     restored = true;
-                    if (restore() && pick(System.currentTimeMillis())) changed.run();
+                    boolean kept = restore() && pick(System.currentTimeMillis());
+                    if (kept) changed.run();
+                    AppLog.w("games: " + (kept ? "kept list shown in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms ("
+                            + shown.size() + " games)" : "no kept list"));
                 }
-                if (load()) changed.run();
+                boolean newer = load();
+                if (newer) changed.run();
+                AppLog.w("games: network answer in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms"
+                        + (newer ? ", the panel changed" : ""));
                 keep();
             } catch (Throwable e) {   // never take the home screen down: :home's watchdog counts its crashes
                 AppLog.w("games: " + e.getClass().getSimpleName());
