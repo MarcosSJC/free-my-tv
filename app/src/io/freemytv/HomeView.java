@@ -344,6 +344,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String cityLine = "";
     private Paint gTitle, gStatus, gLeague, gChannel, gVenue, gTeam, gScore, gLogo, gDot, gRow, gRing, gTrack;
     private final RectF gamesCard = new RectF(), gLogoRect = new RectF();
+    private Paint gTint, gAdd;   // this fork: the sky over the games panel by day
+    private float gTintTop = -1, gTintBottom = -1, gTintDay = -1;
     private List<Games.Game> gShown = java.util.Collections.emptyList();
     private String[] gHome = new String[0], gAway = new String[0], gScores = new String[0], gLeagues = new String[0];
     private String[][] gChannels = new String[0][];
@@ -1418,7 +1420,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** The day glass's colour: white, or in Continue Watching white with a little of the background's tint. */
     private int glassLight() {
-        if (!continueMode()) return 0xFFFFFFFF;
+        if (!continueMode()) return blend(0xFFFFFFFF, DAY_TOP, 0.55f);   // this fork: the sky's blue in the glass
         return blend(0xFFFFFFFF, blend(tintFrom, tintTo, Ui.clamp(tintMix.value)), 0.18f);
     }
 
@@ -5002,7 +5004,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         drawerCard(c, gamesCard);
         int ink = tone(L_INK, WHITE), dim = tone(L_DIM, 0xB3FFFFFF);
         gTitle.setColor(ink);
-        gRow.setColor(tone(0x0F000000, 0x17FFFFFF));   // each game on its own soft card
+        gRow.setColor(tone(0x142C5AA0, 0x17FFFFFF));   // each game on its own soft card (this fork: a touch of blue)
         gLeague.setColor(dim);
         gChannel.setColor(ink);
         gVenue.setColor(dim);
@@ -5039,6 +5041,28 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
             c.drawText(gAway[i], cx + 128 * k, base, gTeam);
             if (place) c.drawText(gVenues[i], cx + 30 * k, y + 58 * k, gVenue);
+        }
+        if (night < 0.999f) {
+            // This fork: by day the whole panel (its glass and the games' cards) takes the sky behind it, as in the
+            // preview: each colour moves from the old gray background's to the sky's at that height (times, then plus),
+            // so the white and grays turn blue to lilac while the text stays dark.
+            if (gTint == null) {
+                gTint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                gTint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY));
+                gAdd = new Paint(Paint.ANTI_ALIAS_FLAG);
+                gAdd.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD));
+            }
+            float day = 1 - night, pTop = gamesCard.top, pBottom = gamesCard.bottom;
+            if (pTop != gTintTop || pBottom != gTintBottom || day != gTintDay) {   // made again only when these change
+                gTintTop = pTop;
+                gTintBottom = pBottom;
+                gTintDay = day;
+                int[] t = skyShift(pTop / h, day), b = skyShift(pBottom / h, day);
+                gTint.setShader(new LinearGradient(0, pTop, 0, pBottom, t[0], b[0], Shader.TileMode.CLAMP));
+                gAdd.setShader(new LinearGradient(0, pTop, 0, pBottom, t[1], b[1], Shader.TileMode.CLAMP));
+            }
+            c.drawRoundRect(gamesCard, 30 * k, 30 * k, gTint);
+            c.drawRoundRect(gamesCard, 30 * k, 30 * k, gAdd);
         }
         boolean focused = zone == Z_GAMES && !sheetOpen && !drawerOpen;
         if (focused) {
@@ -5082,6 +5106,22 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         infoCard.set((MARGIN - 28) * k, G_TOP * k, (G_LEFT - 22) * k, bottom);
         gRing.setColor(tone(L_INK, WHITE));
         c.drawRoundRect(infoCard, 30 * k, 30 * k, gRing);
+    }
+
+    /**
+     * This fork: at height y (0 to 1), what turns the old gray background into the sky: a colour to multiply by and one
+     * to add (each channel), eased toward no change as the day fades out.
+     */
+    private static int[] skyShift(float y, float day) {
+        int sky = blend(DAY_TOP, DAY_BOTTOM, y), gray = blend(0xFFF5F5F7, 0xFFE2E2E7, y);
+        int mul = 0xFF000000, add = 0xFF000000;
+        for (int sh = 0; sh <= 16; sh += 8) {
+            float n = (sky >> sh) & 255, o = (gray >> sh) & 255;
+            float m = Math.min(1, n / o), a = Math.max(0, n - o * m);
+            mul |= Math.round(255 * (1 - (1 - m) * day)) << sh;
+            add |= Math.round(a * day) << sh;
+        }
+        return new int[] {mul, add};
     }
 
     /** ▲ ▼ on the panel: one game up or down; past either end, the focus leaves it. True if it scrolled. */
