@@ -5042,7 +5042,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             c.drawText(gAway[i], cx + 128 * k, base, gTeam);
             if (place) c.drawText(gVenues[i], cx + 30 * k, y + 58 * k, gVenue);
         }
-        if (night < 0.999f) {
+        if (night < 0.999f && bgTo == null) {   // over your photo the panel keeps the photo's colors
             // This fork: by day the whole panel (its glass and the games' cards) takes the sky behind it, as in the
             // preview: each colour moves from the old gray background's to the sky's at that height (times, then plus),
             // so the white and grays turn blue to lilac while the text stays dark.
