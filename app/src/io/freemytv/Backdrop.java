@@ -105,8 +105,10 @@ final class Backdrop {
                 int[] sharp = reduce(out, GW, GH, 1, 1);
                 // This fork: by day less white over your photo (0.55 behind the clock, 0.15 at the right), so its colors show.
                 int[] lightBg = ramp(sharp.clone(), 0.55f, 0.15f, true), nightBg = ramp(sharp, 0.76f, 0.5f, false);
+                // This fork: the glass a little clearer over your photo by day (0.62 white instead of 0.74).
+                int[] ownGlass = whiten(reduce(out, GW, GH, 2, 2), 0.62f);
                 out.recycle();
-                return new Backdrop(null, frost, null, wide, light, lightGlass, night, nightGlass, lightBg, nightBg, GW, GH);
+                return new Backdrop(null, frost, null, wide, light, ownGlass, night, nightGlass, lightBg, nightBg, GW, GH);
             }
             out.recycle();
             return new Backdrop(null, frost, null, wide, light, lightGlass, night, nightGlass);
