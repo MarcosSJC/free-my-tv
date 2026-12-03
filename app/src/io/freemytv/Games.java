@@ -270,12 +270,23 @@ final class Games {
             if (!sameTeam(g.home, l.home) && !sameTeam(g.away, l.away) && !sameTeam(g.home, l.away)) continue;
             StringBuilder b = new StringBuilder();
             for (String c : l.channels) {
+                if (numbered(c, l.channels)) continue;
                 if (b.length() > 0) b.append(", ");
                 b.append(c);
             }
             return b.toString();
         }
         return "";
+    }
+
+    /** "Premiere" when "Premiere 6" is also listed: the numbered one says more, so the bare name goes (this fork). */
+    private static boolean numbered(String c, List<String> all) {
+        String head = c.toLowerCase(Locale.ROOT) + " ";
+        for (String o : all) {
+            String l = o.toLowerCase(Locale.ROOT);
+            if (l.startsWith(head) && l.substring(head.length()).trim().matches("[0-9]+")) return true;
+        }
+        return false;
     }
 
     private static final java.util.Set<String> NOISE = new HashSet<>(java.util.Arrays.asList(
