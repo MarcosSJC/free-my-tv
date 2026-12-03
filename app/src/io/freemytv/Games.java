@@ -279,12 +279,12 @@ final class Games {
         return "";
     }
 
-    /** "Premiere" when "Premiere 6" is also listed: the numbered one says more, so the bare name goes (this fork). */
+    /** "Premiere" when "Premiere 6" or "Premiere FC" is also listed: the longer one says more, so the bare name goes (this fork). */
     private static boolean numbered(String c, List<String> all) {
         String head = c.toLowerCase(Locale.ROOT) + " ";
         for (String o : all) {
             String l = o.toLowerCase(Locale.ROOT);
-            if (l.startsWith(head) && l.substring(head.length()).trim().matches("[0-9]+")) return true;
+            if (l.startsWith(head) && !l.substring(head.length()).trim().isEmpty()) return true;
         }
         return false;
     }
