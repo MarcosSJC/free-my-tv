@@ -470,9 +470,6 @@ final class Games {
     private Bitmap logo(String id, String url, String fullName, String league) {
         if (id == null) return null;
         boolean espn = url != null && url.startsWith("https://a.espncdn.com/");
-        // A game from a list kept by an older version has no long name ("Am. Campos" finds nothing): no search, and
-        // nothing remembered, until the network gives it.
-        if (!espn && (fullName == null || fullName.isEmpty())) return null;
         synchronized (logos) {
             if (logos.containsKey(id)) return logos.get(id);
         }
@@ -482,6 +479,9 @@ final class Games {
                 none = dir == null ? null : new File(dir, "crest-" + safe + ".nowiki");
         try {
             if (kept != null && kept.length() > 0) b = BitmapFactory.decodeFile(kept.getPath());
+            // A game from a list kept by an older version may lack the long name ("Am. Campos" finds nothing): no
+            // search, and nothing remembered, until the network gives it.
+            if (b == null && !espn && (fullName == null || fullName.isEmpty())) return null;
             if (b == null) {
                 byte[] data = null;
                 if (espn) {
@@ -489,6 +489,7 @@ final class Games {
                     data = bytes("https://a.espncdn.com/combiner/i?img=" + path + "&h=80&w=80");
                 } else if (none == null || System.currentTimeMillis() - none.lastModified() > NO_CREST_AGAIN) {
                     String found = wikiCrest(fullName, league);
+                    AppLog.w("games: crest of " + fullName + (found == null ? " not found" : " from Wikipedia"));
                     if (found != null) data = bytes(found);
                     else if (none != null) new java.io.FileOutputStream(none).close();   // not asked again for a week
                 }
@@ -616,7 +617,7 @@ final class Games {
                 g.homeLogoUrl = o.optString("homeLogoUrl", null);
                 g.awayLogoUrl = o.optString("awayLogoUrl", null);
                 g.homeFull = o.optString("homeFull");
-                if (!o.has("homeFull")) older = true;
+                if (g.homeFull.isEmpty() || o.optString("awayFull").isEmpty()) older = true;
                 g.awayFull = o.optString("awayFull");
                 g.channels = o.optString("channels");
                 g.venue = o.optString("venue");
