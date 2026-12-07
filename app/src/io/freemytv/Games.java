@@ -40,6 +40,7 @@ final class Games {
     private static final String[][] LEAGUES = {
         {"bra.1", "Brasileirão", ""},
         {"bra.copa_do_brazil", "Copa do Brasil", ""},
+        {"bra.supercopa_do_brazil", "Supercopa do Brasil", ""},   // this fork
         {"bra.camp.paulista", "Paulistão", ""},
         {"bra.camp.carioca", "Carioca", ""},
         {"conmebol.libertadores", "Libertadores", "br"},
