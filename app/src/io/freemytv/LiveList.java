@@ -33,6 +33,13 @@ import java.util.TimeZone;
  */
 final class LiveList {
     static final String CACHE = "live.m3u", CACHE_FOR = "live.m3u.for";
+    /**
+     * This fork: a short copy of the list, written after each full read: every category in order, with the channels of
+     * all but films and series (of those, only how many). A list of hundreds of thousands of films and series takes
+     * seconds and over 100 MB to read; on a small box (Fire TV) the system ends the process soon after Home, so each
+     * return read it all again. The live channels now come from this, and the films and series only when opened.
+     */
+    static final String INDEX = "live.idx";
     private static final long FRESH_MS = 6 * 3600_000L, GUIDE_FRESH_MS = 3600_000L;
 
     static final class Channel {
@@ -50,6 +57,13 @@ final class LiveList {
         int kind = OTHER;
         /** The name shown: without the kind's word when the name starts with it ("Canais | Argentina" -> "Argentina"). */
         String label;
+        /** This fork: films and series read from the short copy (INDEX) have only their count, until loadAll. */
+        boolean held;
+        int count;
+
+        int size() {
+            return held ? count : channels.size();
+        }
 
         Category(String name) {
             this.name = name;
@@ -92,10 +106,19 @@ final class LiveList {
         boolean sameList = cache.exists() && Integer.toHexString(url.hashCode()).equals(read(cacheFor));
         if (!force && sameList) {
             long t0 = SystemClock.elapsedRealtime();
+            LiveList quick = readIndex(c, cache);
+            if (quick != null && !quick.categories.isEmpty()) {
+                AppLog.w("live tv: short copy read in " + (SystemClock.elapsedRealtime() - t0) + " ms (" + quick.size()
+                        + " entries)");
+                keep(quick, url, cache.lastModified());
+                refreshIfOld(c, url);
+                return quick;
+            }
             LiveList list = parse(new FileInputStream(cache));
             AppLog.w("live tv: copy read in " + (SystemClock.elapsedRealtime() - t0) + " ms (" + (cache.length() / 1024) + " KB, "
                     + list.size() + " entries)");
             if (!list.categories.isEmpty()) {
+                writeIndex(c, list, cache);
                 keep(list, url, cache.lastModified());
                 refreshIfOld(c, url);
                 return list;
@@ -143,6 +166,7 @@ final class LiveList {
             try (OutputStream out = new FileOutputStream(cacheFor)) {
                 out.write(Integer.toHexString(url.hashCode()).getBytes(StandardCharsets.UTF_8));
             }
+            writeIndex(c, list, cache);
             keep(list, url, System.currentTimeMillis());
         } catch (IOException e) {
             // The server failed: the last list from the same address, if there is one.
@@ -203,9 +227,114 @@ final class LiveList {
         }
     }
 
+    /** Off the UI thread: the films and series too, when the list now came from the short copy. Same list, filled in. */
+    static LiveList loadAll(Context c) throws IOException {
+        LiveList l;
+        synchronized (LiveList.class) {
+            l = current;
+        }
+        if (l == null) l = load(c, false);
+        synchronized (l.filling) {   // not the list's own lock: loadGuide holds that while it downloads
+            if (!l.partial()) return l;
+            long t0 = SystemClock.elapsedRealtime();
+            LiveList full = parse(new FileInputStream(new File(c.getCacheDir(), CACHE)));
+            Map<String, Category> byName = new HashMap<>();
+            for (Category f : full.categories) byName.put(f.kind + "\t" + f.name, f);
+            for (Category cat : l.categories) {
+                if (!cat.held) continue;
+                Category f = byName.get(cat.kind + "\t" + cat.name);
+                if (f != null) cat.channels.addAll(f.channels);
+                cat.held = false;
+            }
+            AppLog.w("live tv: films and series read in " + (SystemClock.elapsedRealtime() - t0) + " ms");
+            return l;
+        }
+    }
+
+    private final Object filling = new Object();
+
+    boolean partial() {
+        for (Category cat : categories) if (cat.held) return true;
+        return false;
+    }
+
+    /** The short copy (INDEX) of this list, written beside the full one; a failure only costs the next start's speed. */
+    private static void writeIndex(Context c, LiveList list, File cache) {
+        File idx = new File(c.getCacheDir(), INDEX), tmp = new File(c.getCacheDir(), INDEX + ".tmp");
+        try (java.io.Writer w = new java.io.BufferedWriter(new java.io.OutputStreamWriter(new FileOutputStream(tmp),
+                StandardCharsets.UTF_8), 64 * 1024)) {
+            w.write("FMTV1\t" + cache.length() + "\t" + cache.lastModified() + "\n");
+            for (String g : list.guides) w.write("G\t" + clean(g) + "\n");
+            for (Category cat : list.categories) {
+                boolean hold = cat.kind == MOVIES || cat.kind == SERIES;
+                w.write("C\t" + cat.kind + "\t" + cat.size() + "\t" + (hold ? 1 : 0) + "\t" + clean(cat.name) + "\t"
+                        + clean(cat.label) + "\n");
+                if (hold) continue;
+                for (Channel ch : cat.channels) {
+                    w.write("H\t" + clean(ch.name) + "\t" + clean(ch.logo) + "\t" + clean(ch.group) + "\t"
+                            + clean(ch.tvgId) + "\t" + clean(ch.tvgName) + "\t" + clean(ch.url) + "\n");
+                }
+            }
+        } catch (IOException e) {
+            tmp.delete();
+            return;
+        }
+        if (!tmp.renameTo(idx)) tmp.delete();
+    }
+
+    private static String clean(String s) {
+        return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+    }
+
+    /** The short copy, if it was written from this very copy of the list; else null. */
+    private static LiveList readIndex(Context c, File cache) {
+        File idx = new File(c.getCacheDir(), INDEX);
+        if (!idx.exists()) return null;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(idx), StandardCharsets.UTF_8),
+                64 * 1024)) {
+            String head = r.readLine();
+            if (!("FMTV1\t" + cache.length() + "\t" + cache.lastModified()).equals(head)) return null;
+            LiveList list = new LiveList();
+            Category cat = null;
+            for (String line; (line = r.readLine()) != null; ) {
+                String[] f = line.split("\t", -1);
+                switch (f[0]) {
+                    case "G":
+                        list.guides.add(f[1]);
+                        break;
+                    case "C":
+                        cat = new Category(f[4]);
+                        cat.kind = Integer.parseInt(f[1]);
+                        cat.count = Integer.parseInt(f[2]);
+                        cat.held = "1".equals(f[3]);
+                        cat.label = f[5];
+                        list.categories.add(cat);
+                        break;
+                    case "H": {
+                        if (cat == null || f.length < 7) return null;
+                        Channel ch = new Channel();
+                        ch.name = f[1];
+                        ch.logo = f[2];
+                        ch.group = f[3];
+                        ch.tvgId = f[4];
+                        ch.tvgName = f[5];
+                        ch.url = f[6];
+                        cat.channels.add(ch);
+                        break;
+                    }
+                    default:
+                        return null;
+                }
+            }
+            return list;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
     int size() {
         int n = 0;
-        for (Category cat : categories) n += cat.channels.size();
+        for (Category cat : categories) n += cat.size();
         return n;
     }
 
@@ -573,20 +702,24 @@ final class LiveList {
         return read;
     }
 
-    /** XMLTV's "20241201203000 -0300" (the zone may be missing: UTC). */
+    /** XMLTV's "20241201203000 -0300" (the zone may be missing: UTC). One parser each, kept: a guide has tens of
+     *  thousands of programmes, and a new one for each filled the Fire TV's small memory with garbage (this fork). */
+    private static final SimpleDateFormat ZONED = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.ROOT), PLAIN = utc();
+
+    private static SimpleDateFormat utc() {
+        SimpleDateFormat f = new SimpleDateFormat("yyyyMMddHHmmss", Locale.ROOT);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return f;
+    }
+
     private static long time(String s) {
         if (s == null || s.length() < 14) return Long.MAX_VALUE;
-        try {
-            SimpleDateFormat f;
-            if (s.length() > 15) {
-                f = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.ROOT);
-                return f.parse(s.trim()).getTime();
+        synchronized (ZONED) {
+            try {
+                return s.length() > 15 ? ZONED.parse(s.trim()).getTime() : PLAIN.parse(s.substring(0, 14)).getTime();
+            } catch (ParseException e) {
+                return Long.MAX_VALUE;
             }
-            f = new SimpleDateFormat("yyyyMMddHHmmss", Locale.ROOT);
-            f.setTimeZone(TimeZone.getTimeZone("UTC"));
-            return f.parse(s.substring(0, 14)).getTime();
-        } catch (ParseException e) {
-            return Long.MAX_VALUE;
         }
     }
 

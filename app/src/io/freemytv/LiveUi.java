@@ -72,8 +72,13 @@ final class LiveUi {
                 }
             }
         }
-        t.setAutoSizeTextTypeUniformWithConfiguration(Math.round(minSp), Math.max(Math.round(minSp), (int) Math.floor(sp)), 1,
-                TypedValue.COMPLEX_UNIT_SP);
+        int min = Math.round(minSp), max = (int) Math.floor(sp);
+        if (max > min) {
+            t.setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, TypedValue.COMPLEX_UNIT_SP);
+        } else {   // no room to shrink (a small screen, as the Fire TV's): the smallest size, not a crash (this fork)
+            t.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, minSp);
+        }
         t.setText(text);
     }
 

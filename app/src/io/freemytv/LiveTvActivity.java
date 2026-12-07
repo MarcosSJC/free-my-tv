@@ -193,7 +193,7 @@ public class LiveTvActivity extends Activity {
             message.setVisibility(View.VISIBLE);
         }
         int channels = 0;
-        for (LiveList.Category c : l.categories) channels += c.channels.size();
+        for (LiveList.Category c : l.categories) channels += c.size();
         totals = Ui.plural("plural|one:{n} category|other:{n} categories", l.categories.size()) + " · "
                 + Ui.plural("plural|one:{n} channel|other:{n} channels", channels);
         subtitle.setText(totals);
@@ -357,7 +357,7 @@ public class LiveTvActivity extends Activity {
             } else {
                 LiveList.Category c = l.categories.get(at);
                 LiveUi.setFit(name, c.label, 15, 9, textWidth());
-                count.setText(Ui.plural("plural|one:{n} channel|other:{n} channels", c.channels.size()));
+                count.setText(Ui.plural("plural|one:{n} channel|other:{n} channels", c.size()));
             }
             LiveGrid.bind(grid, card, position);
             return card;

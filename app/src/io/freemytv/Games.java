@@ -100,6 +100,11 @@ final class Games {
     private File dir;
     private boolean restored;
 
+    private static boolean anyAhead(Map<String, Game> games, long now) {
+        for (Game g : games.values()) if (g.start > now && !"post".equals(g.state)) return true;
+        return false;
+    }
+
     /**
      * Loads off the UI thread, then calls changed (on that thread) if the list changed. One load at a time. The first
      * time in a process, the last list kept on disk shows at once (its times and states made again for now), before
@@ -162,6 +167,16 @@ final class Games {
             String last = new SimpleDateFormat("yyyyMM", Locale.ROOT).format(end.getTime());
             if (!months.contains(last)) months.add(last);
             for (String[] l : LEAGUES) for (String m : months) read(l, m, got);
+            // This fork: no game ahead this week (the season's break): the next months, up to 3, until one has games,
+            // so the panel still says when the next one is.
+            Calendar ahead = (Calendar) end.clone();
+            for (int i = 0; i < 3 && !anyAhead(got, now); i++) {
+                ahead.add(Calendar.MONTH, 1);
+                String m = new SimpleDateFormat("yyyyMM", Locale.ROOT).format(ahead.getTime());
+                if (months.contains(m)) continue;
+                months.add(m);
+                for (String[] l : LEAGUES) read(l, m, got);
+            }
             week.clear();
             week.putAll(got);
             weekAt = now;
@@ -372,11 +387,12 @@ final class Games {
         c.set(Calendar.SECOND, 0);
         c.set(Calendar.MILLISECOND, 0);
         long dayStart = c.getTimeInMillis(), dayEnd = dayStart + 24 * 3600_000L;
-        List<Game> todays = new ArrayList<>(), later = new ArrayList<>();
+        List<Game> todays = new ArrayList<>(), later = new ArrayList<>(), far = new ArrayList<>();
         for (Game g : week.values()) {
             if (g.start >= dayStart && g.start < dayEnd) todays.add(g);
-            else if (g.start >= dayEnd && g.start < dayStart + WEEK_MS && !"post".equals(g.state)) later.add(g);
+            else if (g.start >= dayEnd && !"post".equals(g.state)) (g.start < dayStart + WEEK_MS ? later : far).add(g);
         }
+        if (later.isEmpty()) later = far;   // this fork: nothing this week, the next ones however far (the date shows)
         Collections.sort(todays, (a, b) -> a.live() != b.live() ? (a.live() ? -1 : 1)
                 : "post".equals(a.state) != "post".equals(b.state) ? ("post".equals(a.state) ? 1 : -1)
                 : sameTime(a, b));
@@ -425,6 +441,10 @@ final class Games {
         long day = (g.start - dayStart) / (24 * 3600_000L);
         if (day <= 0) return time;
         if (day == 1) return Ui.trf("games|Tomorrow, {time}", "time", time);
+        if (day >= 7) {   // this fork: a game past this week, with its date ("dom 10/01, 17:00")
+            String date = weekday.format(new Date(g.start)) + " " + new SimpleDateFormat("dd/MM", Locale.ROOT).format(new Date(g.start));
+            return Ui.trf("games|{day}, {time}", "day", date, "time", time);
+        }
         return Ui.trf("games|{day}, {time}", "day", weekday.format(new Date(g.start)), "time", time);
     }
 
@@ -498,7 +518,7 @@ final class Games {
             }
             JSONObject root = new JSONObject(new String(data, StandardCharsets.UTF_8));
             long at = root.optLong("at");
-            if (System.currentTimeMillis() - at > WEEK_MS) return false;
+            if (System.currentTimeMillis() - at > WEEK_MS) return false;   // its far games come again with the network
             JSONArray all = root.getJSONArray("games");
             Map<String, Game> got = new HashMap<>();
             for (int i = 0; i < all.length(); i++) {

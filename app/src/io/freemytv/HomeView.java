@@ -5121,8 +5121,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** The box on the left, while it holds the focus: a ring around the city, the clock, the weather and the news. */
     private void drawInfoRing(Canvas c) {
         if (zone != Z_INFO || sheetOpen || drawerOpen || gRing == null) return;
-        // As tall as the games panel beside it: the same top, the same bottom.
-        float bottom = gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : 652 * k;
+        // As tall as the games panel beside it: the same top, the same bottom; never shorter than the clock and the
+        // weather (this fork: a panel of one game left them out).
+        float bottom = Math.max(652 * k, gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : 0);
         infoCard.set((MARGIN - 28) * k, G_TOP * k, (G_LEFT - 22) * k, bottom);
         gRing.setColor(tone(L_INK, WHITE));
         c.drawRoundRect(infoCard, 30 * k, 30 * k, gRing);

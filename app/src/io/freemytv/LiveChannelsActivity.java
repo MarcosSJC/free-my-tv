@@ -74,8 +74,8 @@ public class LiveChannelsActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         setContentView(root);
         list = LiveList.cached(this);
-        if (list != null) show();
-        else reload();   // the process was restarted while this screen was in the background
+        if (list != null && !held()) show();
+        else reload();   // this fork: also films and series not read yet (LiveList.INDEX)   // the process was restarted while this screen was in the background
     }
 
     @Override protected void onResume() {
@@ -89,7 +89,8 @@ public class LiveChannelsActivity extends Activity {
         new Thread(() -> {
             LiveList got;
             try {
-                got = LiveList.load(this, false);
+                LiveList l = LiveList.load(this, false);
+                got = category < l.categories.size() && l.categories.get(category).held ? LiveList.loadAll(this) : l;
             } catch (Exception e) {
                 String why = Ui.trf("Couldn't open the list: {error}.", "error", LiveStore.why(e));
                 runOnUiThread(() -> message.setText(why));
@@ -101,6 +102,10 @@ public class LiveChannelsActivity extends Activity {
                 show();
             });
         }, "LiveList").start();
+    }
+
+    private boolean held() {
+        return category < list.categories.size() && list.categories.get(category).held;
     }
 
     private void show() {
