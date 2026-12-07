@@ -416,8 +416,8 @@ final class Games {
         StringBuilder key = new StringBuilder();
         for (Game g : list) {
             g.status = status(g, dayStart, hm, weekday);
-            g.homeLogo = logo(g.homeId, g.homeLogoUrl, g.homeFull.isEmpty() ? g.home : g.homeFull, g.league);
-            g.awayLogo = logo(g.awayId, g.awayLogoUrl, g.awayFull.isEmpty() ? g.away : g.awayFull, g.league);
+            g.homeLogo = logo(g.homeId, g.homeLogoUrl, g.homeFull, g.league);
+            g.awayLogo = logo(g.awayId, g.awayLogoUrl, g.awayFull, g.league);
             key.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null).append(g.channels);
         }
         StringBuilder was = new StringBuilder();
@@ -469,18 +469,22 @@ final class Games {
      */
     private Bitmap logo(String id, String url, String fullName, String league) {
         if (id == null) return null;
+        boolean espn = url != null && url.startsWith("https://a.espncdn.com/");
+        // A game from a list kept by an older version has no long name ("Am. Campos" finds nothing): no search, and
+        // nothing remembered, until the network gives it.
+        if (!espn && (fullName == null || fullName.isEmpty())) return null;
         synchronized (logos) {
             if (logos.containsKey(id)) return logos.get(id);
         }
         Bitmap b = null;
         String safe = id.replaceAll("[^0-9A-Za-z]", "");
         File kept = dir == null ? null : new File(dir, "crest-" + safe + ".png"),
-                none = dir == null ? null : new File(dir, "crest-" + safe + ".none");
+                none = dir == null ? null : new File(dir, "crest-" + safe + ".nowiki");
         try {
             if (kept != null && kept.length() > 0) b = BitmapFactory.decodeFile(kept.getPath());
             if (b == null) {
                 byte[] data = null;
-                if (url != null && url.startsWith("https://a.espncdn.com/")) {
+                if (espn) {
                     String path = url.substring("https://a.espncdn.com".length());
                     data = bytes("https://a.espncdn.com/combiner/i?img=" + path + "&h=80&w=80");
                 } else if (none == null || System.currentTimeMillis() - none.lastModified() > NO_CREST_AGAIN) {
@@ -594,6 +598,7 @@ final class Games {
             if (System.currentTimeMillis() - at > WEEK_MS) return false;   // its far games come again with the network
             JSONArray all = root.getJSONArray("games");
             Map<String, Game> got = new HashMap<>();
+            boolean older = false;   // kept by a version without the long names
             for (int i = 0; i < all.length(); i++) {
                 JSONObject o = all.getJSONObject(i);
                 Game g = new Game();
@@ -611,6 +616,7 @@ final class Games {
                 g.homeLogoUrl = o.optString("homeLogoUrl", null);
                 g.awayLogoUrl = o.optString("awayLogoUrl", null);
                 g.homeFull = o.optString("homeFull");
+                if (!o.has("homeFull")) older = true;
                 g.awayFull = o.optString("awayFull");
                 g.channels = o.optString("channels");
                 g.venue = o.optString("venue");
@@ -621,7 +627,7 @@ final class Games {
             week.putAll(got);
             // The month pages are asked again only once it's 3 hours old; at once if it has no game ahead (this fork:
             // it may come from before the next months were looked for).
-            weekAt = anyAhead(got, System.currentTimeMillis()) ? at : 0;
+            weekAt = anyAhead(got, System.currentTimeMillis()) && !older ? at : 0;
             return true;
         } catch (Exception e) {
             AppLog.w("games: kept list not read (" + e.getClass().getSimpleName() + ")");
