@@ -51,6 +51,8 @@ final class Games {
     static final class Game {
         String id, league, home, away, homeScore = "", awayScore = "", state = "pre", type = "", detail = "";
         String homeId, awayId, homeLogoUrl, awayLogoUrl;
+        /** ESPN's longer names ("EC Noroeste", "Sampaio Correa RJ"): to find a crest ESPN lacks (this fork). */
+        String homeFull = "", awayFull = "";
         /** Where it's on in Brazil ("Premiere, SporTV"), from Futebol na TV for today and tomorrow; "" if unknown. */
         String channels = "";
         /** Where it's played: "Arena da Baixada · Curitiba" ("Estadio" left out); "" if ESPN doesn't say. */
@@ -368,11 +370,13 @@ final class Games {
                         g.homeId = team.optString("id");
                         g.homeScore = side.optString("score", "");
                         g.homeLogoUrl = team.optString("logo", null);
+                        g.homeFull = team.optString("displayName", name);
                     } else {
                         g.away = name;
                         g.awayId = team.optString("id");
                         g.awayScore = side.optString("score", "");
                         g.awayLogoUrl = team.optString("logo", null);
+                        g.awayFull = team.optString("displayName", name);
                     }
                 }
                 if (g.home == null || g.away == null) continue;
@@ -412,8 +416,8 @@ final class Games {
         StringBuilder key = new StringBuilder();
         for (Game g : list) {
             g.status = status(g, dayStart, hm, weekday);
-            g.homeLogo = logo(g.homeId, g.homeLogoUrl);
-            g.awayLogo = logo(g.awayId, g.awayLogoUrl);
+            g.homeLogo = logo(g.homeId, g.homeLogoUrl, g.homeFull.isEmpty() ? g.home : g.homeFull, g.league);
+            g.awayLogo = logo(g.awayId, g.awayLogoUrl, g.awayFull.isEmpty() ? g.away : g.awayFull, g.league);
             key.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null).append(g.channels);
         }
         StringBuilder was = new StringBuilder();
@@ -455,20 +459,36 @@ final class Games {
         return Ui.trf("games|{day}, {time}", "day", weekday.format(new Date(g.start)), "time", time);
     }
 
-    /** A club's crest at 80 px (ESPN's resizer), kept for the process. */
-    private Bitmap logo(String id, String url) {
-        if (id == null || url == null || !url.startsWith("https://a.espncdn.com/")) return null;
+    /** Who asks (Wikipedia's rules want a name and where to find out more). */
+    private static final String AGENT = "FreeMyTV/1.5 (https://github.com/MarcosSJC/free-my-tv)";
+    private static final long NO_CREST_AGAIN = 7 * 24 * 3600_000L;
+
+    /**
+     * A club's crest at 80 px (ESPN's resizer), kept on disk (crests don't change) and for the process. This fork: when
+     * ESPN has none (small clubs of the state leagues), its page's picture on Portuguese Wikipedia (wikiCrest).
+     */
+    private Bitmap logo(String id, String url, String fullName, String league) {
+        if (id == null) return null;
         synchronized (logos) {
             if (logos.containsKey(id)) return logos.get(id);
         }
         Bitmap b = null;
-        File kept = dir == null ? null : new File(dir, "crest-" + id.replaceAll("[^0-9A-Za-z]", "") + ".png");
+        String safe = id.replaceAll("[^0-9A-Za-z]", "");
+        File kept = dir == null ? null : new File(dir, "crest-" + safe + ".png"),
+                none = dir == null ? null : new File(dir, "crest-" + safe + ".none");
         try {
-            if (kept != null && kept.length() > 0) b = BitmapFactory.decodeFile(kept.getPath());   // crests don't change
+            if (kept != null && kept.length() > 0) b = BitmapFactory.decodeFile(kept.getPath());
             if (b == null) {
-                String path = url.substring("https://a.espncdn.com".length());
-                byte[] data = bytes("https://a.espncdn.com/combiner/i?img=" + path + "&h=80&w=80");
-                b = BitmapFactory.decodeByteArray(data, 0, data.length);
+                byte[] data = null;
+                if (url != null && url.startsWith("https://a.espncdn.com/")) {
+                    String path = url.substring("https://a.espncdn.com".length());
+                    data = bytes("https://a.espncdn.com/combiner/i?img=" + path + "&h=80&w=80");
+                } else if (none == null || System.currentTimeMillis() - none.lastModified() > NO_CREST_AGAIN) {
+                    String found = wikiCrest(fullName, league);
+                    if (found != null) data = bytes(found);
+                    else if (none != null) new java.io.FileOutputStream(none).close();   // not asked again for a week
+                }
+                if (data != null) b = BitmapFactory.decodeByteArray(data, 0, data.length);
                 if (b != null && kept != null) {
                     try (java.io.FileOutputStream out = new java.io.FileOutputStream(kept)) {
                         out.write(data);
@@ -482,6 +502,52 @@ final class Games {
             logos.put(id, b);
         }
         return b;
+    }
+
+    /**
+     * This fork: the picture (the crest) of the club's page on Portuguese Wikipedia, as a PNG of 80 px, or null. Its
+     * search, for "EC Noroeste" -> "Esporte Clube Noroeste futebol clube", takes the first page whose title holds the
+     * name's main word and whose opening names the league's state (Paulistão: São Paulo), so a namesake from another
+     * state (Sampaio Corrêa of Maranhão) is passed over. Only the club's name is sent.
+     */
+    private static String wikiCrest(String fullName, String league) throws Exception {
+        String name = fullName.replaceFirst("^EC ", "Esporte Clube ").replaceFirst("^CA ", "Clube Atlético ")
+                .replaceFirst(" (RJ|SP|MG|RS|PR)$", "").trim();
+        String state = "Paulistão".equals(league) ? "sao paulo" : "Carioca".equals(league) ? "rio de janeiro" : "";
+        String word = null;
+        for (String w : plain(name).split("\\s+")) {
+            if (w.length() > 3 && !w.equals("clube") && !w.equals("esporte") && !w.equals("atletico") && !w.equals("futebol")) {
+                word = w;
+                break;
+            }
+        }
+        if (word == null) return null;
+        String q = "https://pt.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=5"
+                + "&prop=pageimages%7Cextracts&exintro=1&explaintext=1&exsentences=2&exlimit=5&pithumbsize=80&gsrsearch="
+                + java.net.URLEncoder.encode(name + " futebol clube", "UTF-8");
+        JSONObject pages = new JSONObject(fetch(q)).optJSONObject("query");
+        pages = pages == null ? null : pages.optJSONObject("pages");
+        if (pages == null) return null;
+        String best = null;
+        int bestIndex = Integer.MAX_VALUE;
+        for (java.util.Iterator<String> it = pages.keys(); it.hasNext(); ) {
+            JSONObject p = pages.getJSONObject(it.next());
+            JSONObject thumb = p.optJSONObject("thumbnail");
+            int index = p.optInt("index", 99);
+            if (thumb == null || index >= bestIndex || !plain(p.optString("title")).contains(word)) continue;
+            if (!state.isEmpty() && !plain(p.optString("extract")).contains(state)) continue;
+            String src = thumb.optString("source");
+            if (!src.startsWith("https://upload.wikimedia.org/") && !src.startsWith("https://thumb.wikimedia.org/")) continue;
+            best = src;
+            bestIndex = index;
+        }
+        return best;
+    }
+
+    /** Lower case, without accents ("São Paulo" -> "sao paulo"). */
+    private static String plain(String s) {
+        return java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT);
     }
 
     // MARK: - The last week's games, on disk (this fork): shown at once when the home screen starts again
@@ -498,7 +564,7 @@ final class Games {
                 o.put("id", g.id).put("league", g.league).put("home", g.home).put("away", g.away)
                         .put("homeScore", g.homeScore).put("awayScore", g.awayScore).put("state", g.state).put("type", g.type)
                         .put("detail", g.detail).put("homeId", g.homeId).put("awayId", g.awayId)
-                        .put("homeLogoUrl", g.homeLogoUrl).put("awayLogoUrl", g.awayLogoUrl).put("channels", g.channels)
+                        .put("homeLogoUrl", g.homeLogoUrl).put("awayLogoUrl", g.awayLogoUrl).put("homeFull", g.homeFull).put("awayFull", g.awayFull).put("channels", g.channels)
                         .put("venue", g.venue).put("start", g.start);
                 all.put(o);
             }
@@ -544,6 +610,8 @@ final class Games {
                 g.awayId = o.optString("awayId", null);
                 g.homeLogoUrl = o.optString("homeLogoUrl", null);
                 g.awayLogoUrl = o.optString("awayLogoUrl", null);
+                g.homeFull = o.optString("homeFull");
+                g.awayFull = o.optString("awayFull");
                 g.channels = o.optString("channels");
                 g.venue = o.optString("venue");
                 g.start = o.optLong("start");
@@ -572,7 +640,7 @@ final class Games {
             c.setConnectTimeout(15_000);
             c.setReadTimeout(15_000);
             c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent", "FreeMyTV");
+            c.setRequestProperty("User-Agent", AGENT);
             if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
             try (InputStream in = c.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
