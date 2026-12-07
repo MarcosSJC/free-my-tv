@@ -331,7 +331,12 @@ final class Games {
             AppLog.w("games: " + league[0] + " not read");
             return;
         }
-        if (events == null) return;
+        if (events == null) {
+            AppLog.w("games: " + league[0] + " " + dates + ": no events");
+            return;
+        }
+        int before = into.size();
+        String err = null;
         SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.ROOT);
         iso.setTimeZone(TimeZone.getTimeZone("UTC"));
         for (int i = 0; i < events.length(); i++) {
@@ -373,10 +378,12 @@ final class Games {
                 if (g.home == null || g.away == null) continue;
                 if (!league[2].isEmpty() && !clubs.contains(g.homeId) && !clubs.contains(g.awayId)) continue;
                 into.put(g.id, g);
-            } catch (Exception ignored) {
-                // one odd game: skip it
+            } catch (Exception ex) {   // one odd game: skip it
+                if (err == null) err = ex.getClass().getSimpleName() + ": " + ex.getMessage();
             }
         }
+        if (dates.length() == 6) AppLog.w("games: " + league[0] + " " + dates + ": " + events.length() + " events, "
+                + (into.size() - before) + " new" + (err == null ? "" : " (" + err + ")"));
     }
 
     /** Today's games (on, next, then over), then the next days' to fill MAX; their texts and logos. True if changed. */
@@ -544,7 +551,9 @@ final class Games {
             }
             if (got.isEmpty()) return false;
             week.putAll(got);
-            weekAt = at;   // the month pages are asked again only once it's 3 hours old
+            // The month pages are asked again only once it's 3 hours old; at once if it has no game ahead (this fork:
+            // it may come from before the next months were looked for).
+            weekAt = anyAhead(got, System.currentTimeMillis()) ? at : 0;
             return true;
         } catch (Exception e) {
             AppLog.w("games: kept list not read (" + e.getClass().getSimpleName() + ")");
