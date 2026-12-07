@@ -4923,7 +4923,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             chans[i] = channelLines(g.channels, G_CHANNELS_W * k);
             venues[i] = fit(g.venue, gVenue, CONTENT_R * k - 34 * k - (G_LEFT + G_CHANNELS + G_CHANNELS_W + 16) * k);
             boolean started = !"pre".equals(g.state) && !g.homeScore.isEmpty();
-            scores[i] = started ? g.homeScore + " \u2013 " + g.awayScore : "\u00d7";
+            scores[i] = g.race ? "" : started ? g.homeScore + " \u2013 " + g.awayScore : "\u00d7";   // F1: no "×" (this fork)
             n++;
         }
         gHome = home;

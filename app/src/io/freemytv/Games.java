@@ -53,6 +53,8 @@ final class Games {
         String homeId, awayId, homeLogoUrl, awayLogoUrl;
         /** ESPN's longer names ("EC Noroeste", "Sampaio Correa RJ"): to find a crest ESPN lacks (this fork). */
         String homeFull = "", awayFull = "";
+        /** This fork: a Formula 1 session (home: the GP, away: the session; no score). */
+        boolean race;
         /** Where it's on in Brazil ("Premiere, SporTV"), from Futebol na TV for today and tomorrow; "" if unknown. */
         String channels = "";
         /** Where it's played: "Arena da Baixada · Curitiba" ("Estadio" left out); "" if ESPN doesn't say. */
@@ -169,6 +171,7 @@ final class Games {
             String last = new SimpleDateFormat("yyyyMM", Locale.ROOT).format(end.getTime());
             if (!months.contains(last)) months.add(last);
             for (String[] l : LEAGUES) for (String m : months) read(l, m, got);
+            for (String m : months) readF1(m, got);
             // This fork: no game ahead this week (the season's break): the next months, up to 3, until one has games,
             // so the panel still says when the next one is.
             Calendar ahead = (Calendar) end.clone();
@@ -178,6 +181,7 @@ final class Games {
                 if (months.contains(m)) continue;
                 months.add(m);
                 for (String[] l : LEAGUES) read(l, m, got);
+                readF1(m, got);
             }
             week.clear();
             week.putAll(got);
@@ -186,6 +190,7 @@ final class Games {
         // Today's page for the scores: small, and fresh at ESPN.
         String day = new SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(cal.getTime());
         for (String[] l : LEAGUES) read(l, day, week);
+        readF1(day, week);
         if (listings.isEmpty() || now - listingsAt > WEEK_EVERY || !day.equals(listingsDay)) {
             List<Listing> got = new ArrayList<>();
             for (String page : new String[] {"jogos-hoje/", "jogos-amanha/"}) {
@@ -202,7 +207,7 @@ final class Games {
                 listingsDay = day;
             }
         }
-        if (!listings.isEmpty()) for (Game g : week.values()) g.channels = channels(g);   // else the kept ones stay
+        if (!listings.isEmpty()) for (Game g : week.values()) if (!g.race) g.channels = channels(g);   // else the kept ones stay
         return pick(now);
     }
 
@@ -322,6 +327,90 @@ final class Games {
         Set<String> out = new HashSet<>();
         for (String w : n.split("[^a-z0-9]+")) if (w.length() >= 3 && !NOISE.contains(w)) out.add(w);
         return out;
+    }
+
+    // MARK: - Formula 1 (this fork): qualifying, sprint and race of each GP, from ESPN's racing scoreboard
+
+    private static final String F1_LOGO = "https://a.espncdn.com/i/teamlogos/leagues/500/f1.png";
+    /** The words of ESPN's name ("Qatar Airways Australian Grand Prix") and the GP's name in Brazil; first match wins. */
+    private static final String[][] GP_NAMES = {
+        {"in Malaysia", "GP da Malásia"}, {"Australian Grand", "GP da Austrália"}, {"Chinese Grand", "GP da China"},
+        {"Japanese Grand", "GP do Japão"}, {"Bahrain Grand", "GP do Bahrein"}, {"Saudi Arabian Grand", "GP da Arábia Saudita"},
+        {"Miami Grand", "GP de Miami"}, {"Canadian Grand", "GP do Canadá"}, {"Monaco Grand", "GP de Mônaco"},
+        {"Barcelona", "GP de Barcelona"}, {"Spanish Grand", "GP da Espanha"}, {"Austrian Grand", "GP da Áustria"},
+        {"British Grand", "GP da Inglaterra"}, {"Belgian Grand", "GP da Bélgica"}, {"Hungarian Grand", "GP da Hungria"},
+        {"Dutch Grand", "GP da Holanda"}, {"Italian Grand", "GP da Itália"}, {"Emilia", "GP da Emília-Romanha"},
+        {"Azerbaijan Grand", "GP do Azerbaijão"}, {"Singapore Grand", "GP de Singapura"},
+        {"United States Grand", "GP dos EUA"}, {"Mexico City Grand", "GP da Cidade do México"},
+        {"Mexican Grand", "GP do México"}, {"Paulo Grand", "GP de São Paulo"}, {"Brazilian Grand", "GP do Brasil"},
+        {"Las Vegas Grand", "GP de Las Vegas"}, {"Qatar Grand", "GP do Catar"}, {"Abu Dhabi Grand", "GP de Abu Dhabi"},
+        {"Portuguese Grand", "GP de Portugal"}, {"Turkish Grand", "GP da Turquia"}, {"French Grand", "GP da França"},
+        {"German Grand", "GP da Alemanha"}, {"South African Grand", "GP da África do Sul"},
+    };
+
+    /** "Grand Prix" and the sponsors out: the GP's name in Brazil, or ESPN's own made short. */
+    static String gpName(String espn) {
+        for (String[] n : GP_NAMES) if (espn.contains(n[0])) return n[1];
+        return espn.replaceFirst(".*?(\\S+ Grand Prix.*)", "$1").replace("Grand Prix", "GP");
+    }
+
+    /**
+     * Formula 1 for a date (yyyyMMdd) or a month (yyyyMM): each GP's qualifying, sprint and race, one game each. Where
+     * to watch it in Brazil by the Globo deal (2026-28): the race on Globo, SporTV and F1 TV; qualifying and sprint on
+     * SporTV and F1 TV (no listing says which SporTV, or which races Globo leaves out).
+     */
+    private void readF1(String dates, Map<String, Game> into) {
+        JSONArray events;
+        try {
+            events = new JSONObject(fetch(BASE.replace("soccer/", "racing/f1/scoreboard?dates=") + dates)).optJSONArray("events");
+        } catch (Exception e) {
+            AppLog.w("games: f1 " + dates + " not read");
+            return;
+        }
+        if (events == null) return;
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.ROOT);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        for (int i = 0; i < events.length(); i++) {
+            try {
+                JSONObject e = events.getJSONObject(i);
+                String gp = gpName(e.optString("name", ""));
+                String venue = "";
+                JSONObject circuit = e.optJSONObject("circuit");
+                if (circuit != null) {
+                    JSONObject address = circuit.optJSONObject("address");
+                    venue = address == null ? "" : address.optString("city", "").trim();
+                }
+                JSONArray comps = e.getJSONArray("competitions");
+                for (int j = 0; j < comps.length(); j++) {
+                    JSONObject comp = comps.getJSONObject(j);
+                    String kind = comp.optJSONObject("type") == null ? "" : comp.getJSONObject("type").optString("abbreviation");
+                    String session = "Race".equals(kind) ? "Corrida" : "Qual".equals(kind) ? "Classificação"
+                            : "SR".equals(kind) ? "Sprint" : null;
+                    if (session == null) continue;   // practice and the sprint's qualifying left out
+                    Game g = new Game();
+                    g.race = true;
+                    g.id = "f1-" + e.getString("id") + "-" + kind;
+                    g.league = "Fórmula 1";
+                    g.start = iso.parse(comp.getString("date")).getTime();
+                    g.home = gp;
+                    g.homeId = "f1";
+                    g.homeLogoUrl = F1_LOGO;
+                    g.away = session;
+                    g.venue = venue;
+                    g.channels = "Race".equals(kind) ? "Globo, SporTV, F1 TV" : "SporTV, F1 TV";
+                    JSONObject st = comp.optJSONObject("status");
+                    JSONObject type = st == null ? null : st.optJSONObject("type");
+                    if (type != null) {
+                        g.state = type.optString("state", "pre");
+                        g.type = type.optString("name", "");
+                        g.detail = type.optString("shortDetail", "");
+                    }
+                    into.put(g.id, g);
+                }
+            } catch (Exception ignored) {
+                // one odd GP: skip it
+            }
+        }
     }
 
     /** One league's page for a date (yyyyMMdd) or a month (yyyyMM), into games by id. */
@@ -569,7 +658,7 @@ final class Games {
                 o.put("id", g.id).put("league", g.league).put("home", g.home).put("away", g.away)
                         .put("homeScore", g.homeScore).put("awayScore", g.awayScore).put("state", g.state).put("type", g.type)
                         .put("detail", g.detail).put("homeId", g.homeId).put("awayId", g.awayId)
-                        .put("homeLogoUrl", g.homeLogoUrl).put("awayLogoUrl", g.awayLogoUrl).put("homeFull", g.homeFull).put("awayFull", g.awayFull).put("channels", g.channels)
+                        .put("homeLogoUrl", g.homeLogoUrl).put("awayLogoUrl", g.awayLogoUrl).put("homeFull", g.homeFull).put("awayFull", g.awayFull).put("race", g.race).put("channels", g.channels)
                         .put("venue", g.venue).put("start", g.start);
                 all.put(o);
             }
@@ -617,7 +706,8 @@ final class Games {
                 g.homeLogoUrl = o.optString("homeLogoUrl", null);
                 g.awayLogoUrl = o.optString("awayLogoUrl", null);
                 g.homeFull = o.optString("homeFull");
-                if (g.homeFull.isEmpty() || o.optString("awayFull").isEmpty()) older = true;
+                g.race = o.optBoolean("race");
+                if (!g.race && (g.homeFull.isEmpty() || o.optString("awayFull").isEmpty())) older = true;
                 g.awayFull = o.optString("awayFull");
                 g.channels = o.optString("channels");
                 g.venue = o.optString("venue");
