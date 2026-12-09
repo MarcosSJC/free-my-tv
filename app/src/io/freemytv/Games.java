@@ -45,8 +45,13 @@ final class Games {
         {"bra.camp.carioca", "Carioca", ""},
         {"conmebol.libertadores", "Libertadores", "br"},
         {"conmebol.sudamericana", "Sul-Americana", "br"},
+        {"fifa.intercontinental_cup", "Mundial de Clubes", ""},   // this fork: FIFA's yearly one (Intercontinental Cup)
     };
     static final int MAX = 40;   // the week: the panel scrolls
+    /** This fork: with fewer games than this (the panel's rows) today and this week, the ones after it show too. */
+    private static final int FEW = 7;
+    /** A side not known yet ("TBD Home" at ESPN: the winner of an earlier game). */
+    private static final String TO_COME = "A definir";
     private static final long WEEK_MS = 7 * 24 * 3600_000L, WEEK_EVERY = 3 * 3600_000L, CLUBS_EVERY = 24 * 3600_000L;
 
     static final class Game {
@@ -105,9 +110,10 @@ final class Games {
     private File dir;
     private boolean restored;
 
-    private static boolean anyAhead(Map<String, Game> games, long now) {
-        for (Game g : games.values()) if (g.start > now && !"post".equals(g.state)) return true;
-        return false;
+    private static int ahead(Map<String, Game> games, long now) {
+        int n = 0;
+        for (Game g : games.values()) if (g.start > now && !"post".equals(g.state)) n++;
+        return n;
     }
 
     /**
@@ -173,10 +179,10 @@ final class Games {
             if (!months.contains(last)) months.add(last);
             for (String[] l : LEAGUES) for (String m : months) read(l, m, got);
             for (String m : months) readF1(m, got);
-            // This fork: no game ahead this week (the season's break): the next months, up to 3, until one has games,
-            // so the panel still says when the next one is.
+            // This fork: few games ahead (the season's break): the next months, up to 3, until there are enough to fill
+            // the panel, so it still says when the next ones are.
             Calendar ahead = (Calendar) end.clone();
-            for (int i = 0; i < 3 && !anyAhead(got, now); i++) {
+            for (int i = 0; i < 3 && ahead(got, now) < FEW; i++) {
                 ahead.add(Calendar.MONTH, 1);
                 String m = new SimpleDateFormat("yyyyMM", Locale.ROOT).format(ahead.getTime());
                 if (months.contains(m)) continue;
@@ -455,18 +461,20 @@ final class Games {
                     JSONObject side = teams.getJSONObject(t), team = side.getJSONObject("team");
                     boolean home = "home".equals(side.optString("homeAway"));
                     String name = team.optString("shortDisplayName", team.optString("displayName", "?"));
+                    boolean toCome = name.startsWith("TBD");
+                    if (toCome) name = TO_COME;
                     if (home) {
                         g.home = name;
                         g.homeId = team.optString("id");
                         g.homeScore = side.optString("score", "");
                         g.homeLogoUrl = team.optString("logo", null);
-                        g.homeFull = team.optString("displayName", name);
+                        g.homeFull = toCome ? name : team.optString("displayName", name);
                     } else {
                         g.away = name;
                         g.awayId = team.optString("id");
                         g.awayScore = side.optString("score", "");
                         g.awayLogoUrl = team.optString("logo", null);
-                        g.awayFull = team.optString("displayName", name);
+                        g.awayFull = toCome ? name : team.optString("displayName", name);
                     }
                 }
                 if (g.home == null || g.away == null) continue;
@@ -493,7 +501,8 @@ final class Games {
             if (g.start >= dayStart && g.start < dayEnd) todays.add(g);
             else if (g.start >= dayEnd && !"post".equals(g.state)) (g.start < dayStart + WEEK_MS ? later : far).add(g);
         }
-        if (later.isEmpty()) later = far;   // this fork: nothing this week, the next ones however far (the date shows)
+        // This fork: little or nothing this week, the next ones too, however far (the date shows).
+        if (todays.size() + later.size() < FEW) later.addAll(far);
         Collections.sort(todays, (a, b) -> a.live() != b.live() ? (a.live() ? -1 : 1)
                 : "post".equals(a.state) != "post".equals(b.state) ? ("post".equals(a.state) ? 1 : -1)
                 : sameTime(a, b));
@@ -558,7 +567,7 @@ final class Games {
      * ESPN has none (small clubs of the state leagues), its page's picture on Portuguese Wikipedia (wikiCrest).
      */
     private Bitmap logo(String id, String url, String fullName, String league) {
-        if (id == null) return null;
+        if (id == null || TO_COME.equals(fullName)) return null;
         boolean espn = url != null && url.startsWith("https://a.espncdn.com/");
         synchronized (logos) {
             if (logos.containsKey(id)) return logos.get(id);
@@ -663,7 +672,7 @@ final class Games {
                         .put("venue", g.venue).put("start", g.start);
                 all.put(o);
             }
-            JSONObject root = new JSONObject().put("at", weekAt).put("games", all);
+            JSONObject root = new JSONObject().put("at", weekAt).put("leagues", LEAGUES.length).put("games", all);
             File tmp = new File(dir, KEPT + ".tmp");
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 out.write(root.toString().getBytes(StandardCharsets.UTF_8));
@@ -689,7 +698,8 @@ final class Games {
             if (System.currentTimeMillis() - at > WEEK_MS) return false;   // its far games come again with the network
             JSONArray all = root.getJSONArray("games");
             Map<String, Game> got = new HashMap<>();
-            boolean older = false;   // kept by a version without the long names
+            // Kept by a version without the long names, or with fewer leagues.
+            boolean older = root.optInt("leagues") != LEAGUES.length;
             for (int i = 0; i < all.length(); i++) {
                 JSONObject o = all.getJSONObject(i);
                 Game g = new Game();
@@ -719,7 +729,7 @@ final class Games {
             week.putAll(got);
             // The month pages are asked again only once it's 3 hours old; at once if it has no game ahead (this fork:
             // it may come from before the next months were looked for).
-            weekAt = anyAhead(got, System.currentTimeMillis()) && !older ? at : 0;
+            weekAt = ahead(got, System.currentTimeMillis()) > 0 && !older ? at : 0;
             return true;
         } catch (Exception e) {
             AppLog.w("games: kept list not read (" + e.getClass().getSimpleName() + ")");
