@@ -13,7 +13,14 @@ public class RemoteKeyService extends AccessibilityService {
         return RemoteKeys.onKey(this, event);
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
+    // This fork: on Fire TV, Free My TV over Amazon's home screen (FireHome).
+    @Override protected void onServiceConnected() {
+        FireHome.start(this);
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        FireHome.onWindow(this, event);
+    }
 
     @Override public void onInterrupt() {}
 }

@@ -1,0 +1,118 @@
+package io.freemytv;
+
+import android.accessibilityservice.AccessibilityService;
+import android.content.Intent;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityEvent;
+
+/**
+ * This fork: Free My TV as the home screen on Fire TV, without turning anything of Amazon's off. Amazon's launcher
+ * keeps the Home button, so the key service (RemoteKeyService, on only while this is wanted) opens ours whenever
+ * Amazon's home screen comes to the front (Home, an app closed with Back, the start). Home twice in a row keeps
+ * Amazon's (its settings, its profile, its search) until Home is pressed once more or another app comes up.
+ * Fire OS shows the service nothing of Home itself: not the key (kept from the key filter), not the "homekey"
+ * broadcast (behind an Amazon permission), and Amazon's home already in front sends no window event. The system's log
+ * does show each press (Amazon's home started "from uid 0"): with READ_LOGS granted by adb, that is read. Without it,
+ * only Amazon's screen coming up is seen.
+ * Undo: turn the service off (Settings > Accessibility, or adb).
+ */
+final class FireHome {
+    private FireHome() {}
+
+    /** Fire OS. Here, not HomeMode's, so the small key process never loads that class. */
+    static final boolean AMAZON = "Amazon".equalsIgnoreCase(android.os.Build.MANUFACTURER)
+            || "Amazon".equalsIgnoreCase(android.os.Build.BRAND);
+
+    private static final String LAUNCHER = "com.amazon.tv.launcher";
+    /** Amazon's home coming up twice this close: Home pressed twice. */
+    private static final long DOUBLE_MS = 800;
+    /** Windows that come and go over Amazon's home screen without leaving it (keyboard, panels, the system). */
+    private static final java.util.Set<String> OVER = new java.util.HashSet<>(java.util.Arrays.asList(
+            LAUNCHER, "com.amazon.tv.ime", "com.amazon.tv.quicksettings", "com.amazon.tv.quicksettings.ui",
+            "com.android.systemui", "android"));
+
+    private static long lastAmazon, lastHome;
+    private static boolean amazonKept;
+    private static Thread reader;
+    private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /** Watches the system log for Home, if allowed to read it. */
+    static void start(AccessibilityService s) {
+        if (!AMAZON || reader != null || s.checkSelfPermission(android.Manifest.permission.READ_LOGS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        reader = new Thread(() -> {
+            while (true) {
+                Process p = null;
+                try {
+                    p = new ProcessBuilder("logcat", "-T", "1", "-v", "brief", "-s", "ActivityTaskManager:I")
+                            .redirectErrorStream(true).start();
+                    java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+                    for (String line; (line = in.readLine()) != null; ) {
+                        if (line.contains("START u0") && line.contains("android.intent.category.HOME")
+                                && line.contains(LAUNCHER + "/") && line.trim().endsWith("from uid 0")) {
+                            MAIN.post(() -> onHome(s));
+                        }
+                    }
+                } catch (Exception e) {
+                    AppLog.w("fire home: log not read (" + e.getClass().getSimpleName() + ")");
+                } finally {
+                    if (p != null) p.destroy();
+                }
+                try {
+                    Thread.sleep(5000);   // logcat ended: again in a moment
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "fire-home");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    /** Home pressed, wherever. Twice in a row keeps Amazon's (the second press brings it); else ours over it. */
+    private static void onHome(AccessibilityService s) {
+        long now = SystemClock.elapsedRealtime();
+        boolean twice = now - lastHome < DOUBLE_MS;
+        lastHome = now;
+        amazonKept = twice;
+        if (twice) {
+            AppLog.w("fire home: Amazon's kept (Home twice)");
+            return;
+        }
+        MAIN.postDelayed(() -> {
+            if (!amazonKept && lastHome == now) cover(s);   // not when a second press came meanwhile
+        }, 250);
+    }
+
+    static void onWindow(AccessibilityService s, AccessibilityEvent e) {
+        if (!AMAZON || e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        CharSequence p = e.getPackageName(), k = e.getClassName();
+        String pkg = p == null ? "" : p.toString(), cls = k == null ? "" : k.toString();
+        if (!pkg.equals(LAUNCHER)) {
+            if (!OVER.contains(pkg)) amazonKept = false;   // another app (ours too): Amazon's is covered again
+            return;
+        }
+        if (!cls.startsWith(LAUNCHER + ".ui.HomeActivity")) return;   // a view or dialog inside it, not the screen
+        if (amazonKept) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastHome < 1500) return;   // Home, seen in the log: decided there
+        boolean twice = now - lastAmazon < DOUBLE_MS;
+        lastAmazon = now;
+        if (twice) {
+            amazonKept = true;
+            AppLog.w("fire home: Amazon's kept (Home twice)");
+            return;
+        }
+        cover(s);
+    }
+
+    private static void cover(AccessibilityService s) {
+        try {
+            s.startActivity(new Intent(s, FireHomeActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            AppLog.w("fire home: ours over Amazon's");
+        } catch (RuntimeException ex) {
+            AppLog.w("fire home: not opened (" + ex.getClass().getSimpleName() + ")");
+        }
+    }
+}
