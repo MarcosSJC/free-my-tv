@@ -530,5 +530,6 @@
  "Uninstall": "Desinstalar",
  "Free My TV can't uninstall itself from here.": "O Free My TV não se desinstala por aqui.",
  "{app} is part of the system: it can't be uninstalled.": "{app} é do sistema: não dá para desinstalar.",
- "Couldn't uninstall {app}.": "Não deu para desinstalar {app}."
+ "Couldn't uninstall {app}.": "Não deu para desinstalar {app}.",
+ "Move": "Mover"
 }

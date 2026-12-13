@@ -529,5 +529,6 @@
  "Uninstall": "Uninstall",
  "Free My TV can't uninstall itself from here.": "Free My TV can't uninstall itself from here.",
  "{app} is part of the system: it can't be uninstalled.": "{app} is part of the system: it can't be uninstalled.",
- "Couldn't uninstall {app}.": "Couldn't uninstall {app}."
+ "Couldn't uninstall {app}.": "Couldn't uninstall {app}.",
+ "Move": "Move"
 }
