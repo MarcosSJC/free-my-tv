@@ -89,10 +89,18 @@ final class FireHome {
         CharSequence p = e.getPackageName(), k = e.getClassName();
         String pkg = p == null ? "" : p.toString(), cls = k == null ? "" : k.toString();
         if (!pkg.equals(LAUNCHER)) {
-            if (!OVER.contains(pkg)) amazonKept = false;   // another app (ours too): Amazon's is covered again
+            if (!OVER.contains(pkg)) {
+                amazonKept = false;   // another app (ours too): Amazon's is covered again
+                skipCover();
+            }
             return;
         }
-        if (!cls.startsWith(LAUNCHER + ".ui.HomeActivity")) return;   // a view or dialog inside it, not the screen
+        if (!cls.startsWith(LAUNCHER + ".ui.HomeActivity")) {
+            // Another of Amazon's screens right after its home (Fire TV's settings go through the home screen to
+            // MainSettingsActivity): that's where it was going, so not covered. A view or dialog inside it: nothing.
+            if (cls.endsWith("Activity")) skipCover();
+            return;
+        }
         if (amazonKept) return;
         long now = SystemClock.elapsedRealtime();
         if (now - lastHome < 1500) return;   // Home, seen in the log: decided there
@@ -103,7 +111,20 @@ final class FireHome {
             AppLog.w("fire home: Amazon's kept (Home twice)");
             return;
         }
-        cover(s);
+        // A moment later, unless another screen came instead (see above).
+        skipCover();
+        windowCover = () -> {
+            windowCover = null;
+            cover(s);
+        };
+        MAIN.postDelayed(windowCover, 400);
+    }
+
+    private static Runnable windowCover;
+
+    private static void skipCover() {
+        if (windowCover != null) MAIN.removeCallbacks(windowCover);
+        windowCover = null;
     }
 
     private static void cover(AccessibilityService s) {

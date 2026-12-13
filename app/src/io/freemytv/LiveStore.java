@@ -90,8 +90,19 @@ final class LiveStore {
         if (e instanceof java.net.UnknownHostException) return Ui.tr("server not found");
         if (e instanceof java.net.SocketTimeoutException) return Ui.tr("the server took too long");
         if (e instanceof HttpError) return "HTTP " + ((HttpError) e).code;
+        if (e instanceof SecureFailed) return Ui.tr("secure connection failed") + " (" + ((SecureFailed) e).host + ")";
         if (e instanceof javax.net.ssl.SSLException) return Ui.tr("secure connection failed");
         return e.getClass().getSimpleName();
+    }
+
+    /** This fork: where the secure connection failed: the host only (the rest of the address may hold a password). */
+    static final class SecureFailed extends javax.net.ssl.SSLException {
+        final String host;
+
+        SecureFailed(String host, Throwable cause) {
+            super("secure connection failed", cause);
+            this.host = host;
+        }
     }
 
     static final class HttpError extends IOException {
@@ -108,13 +119,26 @@ final class LiveStore {
      * gzipped file (guides often are .xml.gz).
      */
     static InputStream open(String url, int timeoutMs) throws IOException {
+        boolean plain = url.startsWith("http://");   // this fork: the address given has no secure connection
         for (int hop = 0; hop < 6; hop++) {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", USER_AGENT);
-            int code = c.getResponseCode();
+            int code;
+            try {
+                code = c.getResponseCode();
+            } catch (javax.net.ssl.SSLException e) {
+                // This fork: an http list sent on to https that this TV can't open securely (Fire OS 8, an older
+                // Android, doesn't trust every certificate): the same place over http, as the address given was.
+                if (plain && url.startsWith("https://")) {
+                    url = "http://" + url.substring("https://".length());
+                    plain = false;   // only once
+                    continue;
+                }
+                throw new SecureFailed(new URL(url).getHost(), e);
+            }
             if (code >= 300 && code < 400) {
                 String to = c.getHeaderField("Location");
                 c.disconnect();
