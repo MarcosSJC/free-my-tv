@@ -524,5 +524,11 @@
  "{url}, code {code}": "{url}, código {code}",
  "{version} is out: build it again": "Saiu a {version}: compile de novo",
  "← → to move · OK to drop · Back to cancel": "← → para mover · OK para soltar · Voltar para cancelar",
- "▲ ▼ change channel · Back: the grid": "▲ ▼ trocam de canal · Voltar: a grade"
+ "▲ ▼ change channel · Back: the grid": "▲ ▼ trocam de canal · Voltar: a grade",
+ "Take off the shelf": "Tirar da prateleira",
+ "Put on the shelf": "Pôr na prateleira",
+ "Uninstall": "Desinstalar",
+ "Free My TV can't uninstall itself from here.": "O Free My TV não se desinstala por aqui.",
+ "{app} is part of the system: it can't be uninstalled.": "{app} é do sistema: não dá para desinstalar.",
+ "Couldn't uninstall {app}.": "Não deu para desinstalar {app}."
 }

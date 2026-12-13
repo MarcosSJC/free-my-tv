@@ -218,6 +218,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private boolean menuOpen;
     private int menuIndex;
     private WatchNext.Item menuItem;
+    private HomeApps.Item menuApp;   // this fork: the menu of a held app in All Apps (shelf, uninstall, cancel)
+    private int menuRed;             // the destructive option, drawn red
     private String menuTitle = "", menuSub = "";
     private float menuOptionsTop;
     private Paint menuTitlePaint, menuSubPaint, menuOptionPaint;
@@ -3496,7 +3498,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void hold() {
         if (sheetOpen) {
-            toggleShelf();
+            handler.removeCallbacks(holdStart);
+            holdArmed = false;
+            okDown = false;     // the menu gets keys now: this press's release must not pick an option
+            showAppMenu();
         } else if (canReorder()) {
             startReorder();
         } else if (canHold()) {
@@ -3511,7 +3516,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void a11yHold() {
         if (SystemClock.uptimeMillis() - toggledAt < 1000) return;
         if (okDown) okHeld = true;     // the remote's release must not open the app
-        toggleShelf();
+        toggledAt = SystemClock.uptimeMillis();
+        showAppMenu();
     }
 
     private boolean canToggleShelf(int i) {
@@ -3847,7 +3853,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 return recents.count() == 0 ? Ui.tr("Recent Apps") + ". " + recents.emptyText() : recents.spoken(i);
             case MENU_ITEMS:
                 if (!menuOpen || i >= menuOptions.length) return "";
-                return (i == 0 && menuItem != null ? menuItem.title + ". " : "") + menuOptions[i] + ", "
+                return (i == 0 ? menuTitle + ". " : "") + menuOptions[i] + ", "
                         + Ui.trf("{i} of {n}", "i", i + 1, "n", menuOptions.length);
             case GRID:
                 if (i >= others.size()) return "";
@@ -4489,6 +4495,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void showMenu() {
         if (menuOpen || !canHold() || menuTitlePaint == null) return;
         menuItem = watching.get(watchIndex);
+        menuApp = null;
+        menuRed = 0;
         float width = (MENU_W - 2 * MENU_PAD) * k;
         String title = menuItem.title + (menuItem.episode != null ? " · " + menuItem.episode : "");
         menuTitle = TextUtils.ellipsize(title, new TextPaint(menuTitlePaint), width, TextUtils.TruncateAt.END).toString();
@@ -4587,8 +4595,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void pickMenu() {
         WatchNext.Item it = menuItem;
+        HomeApps.Item app = menuApp;
         int choice = menuIndex;
         closeMenu(false);
+        if (app != null) {
+            pickAppMenu(app, choice);
+            return;
+        }
         if (it == null) return;
         if (choice == 0) {
             click.open();
@@ -4599,6 +4612,84 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             showToast(Ui.trf("Couldn't open {app}.", "app", appName(it)));
         } else {
             click.move();
+        }
+    }
+
+    // MARK: - This fork: holding OK on an app in All Apps opens its menu
+
+    /** On the shelf means shown there: installed and within the limit, as in Settings > Shelf (and toggleShelf). */
+    private static boolean onShelf(Context c, String pkg) {
+        PackageManager pm = c.getPackageManager();
+        int max = HomeApps.maxShelf(c), shown = 0;
+        for (String p : HomeApps.shelfPackages(c)) {
+            if (shown >= max) break;
+            if (HomeApps.launchIntent(pm, p) == null) continue;
+            shown++;
+            if (p.equals(pkg)) return true;
+        }
+        return false;
+    }
+
+    private void showAppMenu() {
+        if (menuOpen || !canToggleShelf(gridIndex) || menuTitlePaint == null) return;
+        HomeApps.Item it = others.get(gridIndex);
+        menuApp = it;
+        menuItem = null;
+        menuRed = 1;
+        float width = (MENU_W - 2 * MENU_PAD) * k;
+        menuTitle = TextUtils.ellipsize(it.label, new TextPaint(menuTitlePaint), width, TextUtils.TruncateAt.END).toString();
+        menuSub = TextUtils.ellipsize(it.pkg, new TextPaint(menuSubPaint), width, TextUtils.TruncateAt.END).toString();
+        menuOptions[0] = onShelf(getContext(), it.pkg) ? Ui.tr("Take off the shelf") : Ui.tr("Put on the shelf");
+        menuOptions[1] = Ui.tr("Uninstall");
+        menuOptions[2] = Ui.tr("Cancel");
+        layoutMenu();
+        menuOpen = true;
+        menuIndex = 0;
+        menuPick.snap(0);
+        menu.target = 1;
+        menuLayer.setVisibility(VISIBLE);
+        menuLayer.invalidate();
+        wake();
+        click.open();
+        spoken.focusMoved();
+    }
+
+    private void pickAppMenu(HomeApps.Item app, int choice) {
+        if (choice == 0) {
+            if (gridIndex < others.size() && others.get(gridIndex) == app) toggleShelf();
+        } else if (choice == 1) {
+            uninstall(app);
+        } else {
+            click.move();
+        }
+    }
+
+    /** The system's own dialog asks first; back from it, All Apps opens again (read anew, without the app if it went). */
+    private void uninstall(HomeApps.Item app) {
+        Context c = getContext();
+        if (app.pkg.equals(c.getPackageName())) {
+            showToast(Ui.tr("Free My TV can't uninstall itself from here."));
+            return;
+        }
+        try {
+            android.content.pm.ApplicationInfo ai = c.getPackageManager().getApplicationInfo(app.pkg, 0);
+            if ((ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                    && (ai.flags & android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0) {
+                showToast(Ui.trf("{app} is part of the system: it can't be uninstalled.", "app", app.label));
+                return;
+            }
+        } catch (PackageManager.NameNotFoundException e) {
+            return;
+        }
+        click.open();
+        try {
+            Intent i = new Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + app.pkg));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+            allAppsOnResume = true;
+        } catch (RuntimeException e) {
+            AppLog.w("uninstall: " + e);
+            showToast(Ui.trf("Couldn't uninstall {app}.", "app", app.label));
         }
     }
 
@@ -4655,7 +4746,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = 0; i < menuOptions.length; i++) {
             menuRow(i, tmp);
             float f = Ui.clamp(1 - Math.abs(pick - i));
-            int base = i == 0 ? tone(0xFFD70015, 0xFFFF6961) : ink;   // hiding is the destructive one: red
+            int base = i == menuRed ? tone(0xFFD70015, 0xFFFF6961) : ink;   // the destructive one: red
             menuOptionPaint.setColor(Ui.alpha(blend(base, onPill, f), a));
             c.drawText(menuOptions[i], tmp.left + 28 * k, tmp.centerY() + Ui.halfCap(menuOptionPaint), menuOptionPaint);
         }

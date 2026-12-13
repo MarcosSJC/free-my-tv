@@ -523,5 +523,11 @@
  "{url}, code {code}": "{url}, code {code}",
  "{version} is out: build it again": "{version} is out: build it again",
  "← → to move · OK to drop · Back to cancel": "← → to move · OK to drop · Back to cancel",
- "▲ ▼ change channel · Back: the grid": "▲ ▼ change channel · Back: the grid"
+ "▲ ▼ change channel · Back: the grid": "▲ ▼ change channel · Back: the grid",
+ "Take off the shelf": "Take off the shelf",
+ "Put on the shelf": "Put on the shelf",
+ "Uninstall": "Uninstall",
+ "Free My TV can't uninstall itself from here.": "Free My TV can't uninstall itself from here.",
+ "{app} is part of the system: it can't be uninstalled.": "{app} is part of the system: it can't be uninstalled.",
+ "Couldn't uninstall {app}.": "Couldn't uninstall {app}."
 }
