@@ -530,5 +530,12 @@
  "Free My TV can't uninstall itself from here.": "Free My TV can't uninstall itself from here.",
  "{app} is part of the system: it can't be uninstalled.": "{app} is part of the system: it can't be uninstalled.",
  "Couldn't uninstall {app}.": "Couldn't uninstall {app}.",
- "Move": "Move"
+ "Move": "Move",
+ "hidden": "hidden",
+ "Hide them again": "Hide them again",
+ "Hidden apps ({n})": "Hidden apps ({n})",
+ "Hide": "Hide",
+ "Show again": "Show again",
+ "Hidden: {app}. \"Hidden apps\", at the end of the list, shows it again.": "Hidden: {app}. \"Hidden apps\", at the end of the list, shows it again.",
+ "Shown again: {app}": "Shown again: {app}"
 }

@@ -330,6 +330,15 @@ final class Prefs {
     static Set<String> watchOff() { return new HashSet<>(sp().getStringSet("watchOff", new HashSet<>())); }
     static void setWatchOff(Set<String> packages) { putQuietly("watchOff", packages); }
 
+    /** This fork: apps hidden from All Apps (held OK > Hide), one package per line. */
+    static Set<String> appsHidden() {
+        Set<String> out = new HashSet<>();
+        for (String p : sp().getString("appsHidden", "").split("\n")) if (!p.isEmpty()) out.add(p);
+        return out;
+    }
+
+    static void setAppsHidden(Set<String> pkgs) { put("appsHidden", android.text.TextUtils.join("\n", pkgs)); }
+
     /** Single items hidden from Continue Watching (holding OK on a card), as WatchNext.hideKey. */
     static Set<String> watchHidden() { return new HashSet<>(sp().getStringSet("watchHidden", new HashSet<>())); }
     static void setWatchHidden(Set<String> keys) { putQuietly("watchHidden", keys); }

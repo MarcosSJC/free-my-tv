@@ -65,6 +65,10 @@ final class HomeApps {
     static final int HOME_ASSISTANT = 9;
     /** Live TV (this fork): the channel list's categories (LiveTvActivity), in place of the tuner's Live TV button. */
     static final int LIVE_LIST = 10;
+    /** This fork: the last card of All Apps when some apps are hidden (shows them, or hides them again). */
+    static final int HIDDEN_APPS = 11;
+    /** All Apps shows the hidden apps too (until it closes). */
+    static volatile boolean showHidden;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
     static final int TILE_W = 384, TILE_H = 216;
 
@@ -81,6 +85,7 @@ final class HomeApps {
         float logoInk;      // fraction of the logo with ink (thin logos are drawn larger, with the same "weight")
         float logoScale = 1; // size tweak by eye (compact logos need more)
         boolean connected = true;
+        boolean hidden;     // this fork: an app hidden from All Apps (shown only with showHidden)
         HomeAssistant.Control control;   // HOME_ASSISTANT: the entity it shows and calls
 
         void setTile(Bitmap b) {
@@ -643,16 +648,24 @@ final class HomeApps {
         skip.addAll(java.util.Arrays.asList(LIVE_TV_APPS));
         skip.add(c.getPackageName());
         skip.addAll(HIDDEN);
+        Set<String> userHidden = Prefs.appsHidden();
+        int hiddenCount = 0;
         List<Item> items = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (String[] app : launchable(c)) {
             String pkg = app[0];
             if (skip.contains(pkg) || !seen.add(pkg)) continue;
+            boolean hid = userHidden.contains(pkg);
+            if (hid) {
+                hiddenCount++;
+                if (!showHidden) continue;
+            }
             Item it = new Item();
             it.kind = APP;
             it.pkg = pkg;
             it.key = pkg;
-            it.label = app[1];
+            it.hidden = hid;
+            it.label = hid ? app[1] + " · " + Ui.tr("hidden") : app[1];
             it.setTile(appTile(c, null, pkg, 0));
             items.add(it);
         }
@@ -661,6 +674,8 @@ final class HomeApps {
             TILES.keySet().removeIf(k -> k.contains(".") && !seen.contains(k));
         }
         items.add(special(c, SETTINGS, "freemytv-settings", "Free My TV", "sparkles"));
+        if (hiddenCount > 0) items.add(special(c, HIDDEN_APPS, "freemytv-hidden",
+                showHidden ? Ui.tr("Hide them again") : Ui.trf("Hidden apps ({n})", "n", hiddenCount), "apps"));
         return items;
     }
 

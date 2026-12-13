@@ -531,5 +531,12 @@
  "Free My TV can't uninstall itself from here.": "O Free My TV não se desinstala por aqui.",
  "{app} is part of the system: it can't be uninstalled.": "{app} é do sistema: não dá para desinstalar.",
  "Couldn't uninstall {app}.": "Não deu para desinstalar {app}.",
- "Move": "Mover"
+ "Move": "Mover",
+ "hidden": "oculto",
+ "Hide them again": "Esconder de novo",
+ "Hidden apps ({n})": "Apps ocultos ({n})",
+ "Hide": "Ocultar",
+ "Show again": "Mostrar de novo",
+ "Hidden: {app}. \"Hidden apps\", at the end of the list, shows it again.": "Oculto: {app}. \"Apps ocultos\", no fim da lista, mostra de novo.",
+ "Shown again: {app}": "Mostrado de novo: {app}"
 }

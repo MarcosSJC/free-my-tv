@@ -222,7 +222,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private int menuRed;             // the destructive option, drawn red
     private int[] menuActs = new int[0];   // what each option of the app menu does (ACT_*)
     private boolean menuFromShelf;   // the app menu was opened on the shelf (else in All Apps)
-    private static final int ACT_SHELF = 0, ACT_UNINSTALL = 1, ACT_CANCEL = 2, ACT_MOVE = 3, ACT_OFF_SHELF = 4;
+    private static final int ACT_SHELF = 0, ACT_UNINSTALL = 1, ACT_CANCEL = 2, ACT_MOVE = 3, ACT_OFF_SHELF = 4, ACT_HIDE = 5,
+            ACT_UNHIDE = 6;
     private String menuTitle = "", menuSub = "";
     private float menuOptionsTop;
     private Paint menuTitlePaint, menuSubPaint, menuOptionPaint;
@@ -2635,6 +2636,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void closeSheet() {
         sheetOpen = false;
+        if (HomeApps.showHidden) {   // the hidden apps go back out
+            HomeApps.showHidden = false;
+            appsStale = true;
+            shelfEdited = true;
+        }
         sheet.target = 0;
         retarget(false);
         if (shelfEdited) {     // the grid was kept as it was while open: apps that went to the shelf leave it now
@@ -3435,6 +3441,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (others.isEmpty()) return;
             it = others.get(gridIndex);
             r = focusedCell;
+            if (it.kind == HomeApps.HIDDEN_APPS) {   // this fork: the hidden apps in the grid, or out again
+                click.open();
+                HomeApps.showHidden = !HomeApps.showHidden;
+                refreshGrid();
+                return;
+            }
         } else if (zone == Z_HERO) {
             Recs.Pick p = currentPick();
             if (p == null || p.pkg == null) return;
@@ -4644,8 +4656,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (menuOpen || !canToggleShelf(gridIndex) || menuTitlePaint == null) return;
         HomeApps.Item it = others.get(gridIndex);
         menuFromShelf = false;
-        openAppMenu(it, onShelf(getContext(), it.pkg) ? new int[] {ACT_OFF_SHELF, ACT_UNINSTALL, ACT_CANCEL}
-                : new int[] {ACT_SHELF, ACT_UNINSTALL, ACT_CANCEL});
+        openAppMenu(it, new int[] {onShelf(getContext(), it.pkg) ? ACT_OFF_SHELF : ACT_SHELF,
+                it.hidden ? ACT_UNHIDE : ACT_HIDE, ACT_UNINSTALL, ACT_CANCEL});
     }
 
     /** An app on the shelf (not a top button): held OK opens its menu (move it, take it off, uninstall). */
@@ -4673,6 +4685,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 case ACT_MOVE: menuOptions[i] = Ui.tr("Move"); break;
                 case ACT_SHELF: menuOptions[i] = Ui.tr("Put on the shelf"); break;
                 case ACT_OFF_SHELF: menuOptions[i] = Ui.tr("Take off the shelf"); break;
+                case ACT_HIDE: menuOptions[i] = Ui.tr("Hide"); break;
+                case ACT_UNHIDE: menuOptions[i] = Ui.tr("Show again"); break;
                 case ACT_UNINSTALL: menuOptions[i] = Ui.tr("Uninstall"); menuRed = i; break;
                 default: menuOptions[i] = Ui.tr("Cancel");
             }
@@ -4700,11 +4714,36 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (gridIndex < others.size() && others.get(gridIndex) == app) toggleShelf();
         } else if (act == ACT_OFF_SHELF) {
             takeOffShelf(app);
+        } else if (act == ACT_HIDE || act == ACT_UNHIDE) {
+            setHidden(app, act == ACT_HIDE);
         } else if (act == ACT_UNINSTALL) {
             uninstall(app);
         } else {
             click.move();
         }
+    }
+
+    /** Hides the app from All Apps (or shows it again) and reads the grid anew at once, the focus where it was. */
+    private void setHidden(HomeApps.Item app, boolean hide) {
+        Set<String> hidden = Prefs.appsHidden();
+        if (hide) hidden.add(app.pkg); else hidden.remove(app.pkg);
+        Prefs.setAppsHidden(hidden);
+        click.open();
+        String name = app.hidden && app.label.contains(" · ") ? app.label.substring(0, app.label.lastIndexOf(" · ")) : app.label;
+        showToast(hide ? Ui.trf("Hidden: {app}. \"Hidden apps\", at the end of the list, shows it again.", "app", name)
+                : Ui.trf("Shown again: {app}", "app", name));
+        refreshGrid();
+    }
+
+    private void refreshGrid() {
+        final Context c = getContext().getApplicationContext();
+        LOADER.execute(() -> {
+            final List<HomeApps.Item> o = HomeApps.others(c);
+            handler.post(() -> {
+                if (sheetOpen) setOthers(o);
+                spoken.focusMoved();
+            });
+        });
     }
 
     private void takeOffShelf(HomeApps.Item app) {
