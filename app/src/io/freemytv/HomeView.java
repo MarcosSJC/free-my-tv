@@ -771,6 +771,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         updateSleep();      // a timer just set in Settings shows at once, not at the next tick
         if (allAppsOnResume) {
             allAppsOnResume = false;
+            othersOnOpen = true;   // the list read by reload() above replaces the old one (an app may be gone)
             reset(false);
             openSheet();
         } else if (inputsOnResume) {
@@ -2599,6 +2600,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private boolean allAppsOnResume;
+    /** All Apps reopened on the way back (after an uninstall): the next list read is shown even though it is open. */
+    private boolean othersOnOpen;
     private long allAppsAt;
 
     /** The remote's Input key (RemoteKeys, through HomeActivity): the drawer on the first input, as the top button. */
@@ -2636,6 +2639,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void closeSheet() {
         sheetOpen = false;
+        othersOnOpen = false;
         if (HomeApps.showHidden) {   // the hidden apps go back out
             HomeApps.showHidden = false;
             appsStale = true;
@@ -2857,8 +2861,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 if (apps && keepOrder) appsStale = true;
                 setStatusItems(st);
                 setDrawerItems(d);
-                if (o != null && !sheetOpen) setOthers(o);
-                else if (o != null) appsStale = true;   // All Apps is open: its list comes next time
+                if (o != null && (!sheetOpen || othersOnOpen)) {
+                    othersOnOpen = false;
+                    setOthers(o);
+                } else if (o != null) appsStale = true;   // All Apps is open: its list comes next time
             });
         });
     }
