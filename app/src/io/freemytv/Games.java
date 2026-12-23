@@ -110,19 +110,123 @@ final class Games {
     private File dir;
     private boolean restored;
 
-    private static int ahead(Map<String, Game> games, long now) {
+    private int ahead(java.util.Collection<Game> games, long now) {
         int n = 0;
-        for (Game g : games.values()) if (g.start > now && !"post".equals(g.state)) n++;
+        for (Game g : games) if (g.start > now && !"post".equals(g.state) && wanted(g)) n++;
         return n;
     }
 
+    // MARK: - The filter (this fork): one league and/or one team, kept in Prefs
+
+    private volatile String onlyLeague = "", onlyTeam = "", teamName = "";
+    private boolean filterRead;
+    /** The new filter leaves few games: the next load reads the months ahead again, whatever their age. */
+    private volatile boolean farther;
+    /** Asked again while a load was on: once more when it ends. */
+    private volatile boolean again;
+    /** When ESPN last answered (the time in the panel's corner); 0 before the first time. */
+    private volatile long loadedAt;
+    private volatile boolean answered;
+    /** The clubs of Série A and B, ESPN id to name, for the filter's list. */
+    private final Map<String, String> names = new HashMap<>();
+    /** The games read, for picking and for the filter's list while a load changes `week`. */
+    private volatile List<Game> all = Collections.emptyList();
+
+    private void readFilter() {
+        if (filterRead) return;
+        filterRead = true;
+        onlyLeague = Prefs.gamesFilter("League");
+        onlyTeam = Prefs.gamesFilter("Team");
+        teamName = Prefs.gamesFilter("TeamName");
+    }
+
+    private boolean wanted(Game g) {
+        return (onlyLeague.isEmpty() || onlyLeague.equals(g.league))
+                && (onlyTeam.isEmpty() || !g.race && (onlyTeam.equals(g.homeId) || onlyTeam.equals(g.awayId)));
+    }
+
+    boolean filtered() {
+        return !onlyLeague.isEmpty() || !onlyTeam.isEmpty();
+    }
+
+    /** The league picked, or "". */
+    String league() {
+        return onlyLeague;
+    }
+
+    /** The team picked: its ESPN id and its name, or "". */
+    String team() {
+        return onlyTeam;
+    }
+
+    String teamName() {
+        return teamName;
+    }
+
+    long loadedAt() {
+        return loadedAt;
+    }
+
+    boolean loading() {
+        return busy.get();
+    }
+
+    static List<String> leagueNames() {
+        List<String> out = new ArrayList<>();
+        for (String[] l : LEAGUES) out.add(l[1]);
+        out.add("Fórmula 1");
+        return out;
+    }
+
+    /** The teams that can be picked, name to id, in order: Série A and B clubs and whoever is in the games read. */
+    Map<String, String> teams() {
+        Map<String, String> byId = new HashMap<>();
+        synchronized (names) {
+            byId.putAll(names);
+        }
+        for (Game g : all) {
+            if (g.race) continue;
+            if (g.homeId != null && !g.homeId.isEmpty() && !TO_COME.equals(g.home)) byId.put(g.homeId, g.home);
+            if (g.awayId != null && !g.awayId.isEmpty() && !TO_COME.equals(g.away)) byId.put(g.awayId, g.away);
+        }
+        Map<String, String> out = new java.util.TreeMap<>(java.text.Collator.getInstance(new Locale("pt", "BR")));
+        for (Map.Entry<String, String> e : byId.entrySet()) out.put(e.getValue(), e.getKey());
+        return out;
+    }
+
+    /** Keeps the new filter, picks again from the games already read, then asks the network (further if few are left). */
+    void filter(Context context, String league, String team, String name, Runnable changed) {
+        filterRead = true;
+        onlyLeague = league;
+        onlyTeam = team;
+        teamName = name;
+        Prefs.setGamesFilter(league, team, name);
+        final Context app = context.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                long now = System.currentTimeMillis();
+                if (ahead(all, now) < FEW) farther = true;
+                pick(now);
+            } catch (Throwable e) {
+                AppLog.w("games: filter " + e.getClass().getSimpleName());
+            }
+            refresh(app, changed);
+            changed.run();   // after refresh() started, so the panel knows it's still looking
+        }, "GamesFilter");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /**
-     * Loads off the UI thread, then calls changed (on that thread) if the list changed. One load at a time. The first
+     * Loads off the UI thread, then calls changed (on that thread) when it ends. One load at a time. The first
      * time in a process, the last list kept on disk shows at once (its times and states made again for now), before
      * the network is asked: the panel no longer waits seconds for ESPN after the home screen starts.
      */
     void refresh(Context context, Runnable changed) {
+        readFilter();
+        again = true;
         if (!busy.compareAndSet(false, true)) return;
+        again = false;
         if (dir == null) dir = context.getApplicationContext().getCacheDir();
         Thread t = new Thread(() -> {
             try {
@@ -134,8 +238,9 @@ final class Games {
                     AppLog.w("games: " + (kept ? "kept list shown in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms ("
                             + shown.size() + " games)" : "no kept list"));
                 }
+                answered = false;
                 boolean newer = load();
-                if (newer) changed.run();
+                if (answered) loadedAt = System.currentTimeMillis();
                 AppLog.w("games: network answer in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms"
                         + (newer ? ", the panel changed" : ""));
                 keep();
@@ -143,6 +248,8 @@ final class Games {
                 AppLog.w("games: " + e.getClass().getSimpleName());
             } finally {
                 busy.set(false);
+                changed.run();   // the time of this load too
+                if (again) refresh(context, changed);
             }
         }, "Games");
         t.setDaemon(true);
@@ -157,7 +264,13 @@ final class Games {
                 try {
                     JSONArray teams = new JSONObject(fetch(BASE + l + "/teams")).getJSONArray("sports").getJSONObject(0)
                             .getJSONArray("leagues").getJSONObject(0).getJSONArray("teams");
-                    for (int i = 0; i < teams.length(); i++) got.add(teams.getJSONObject(i).getJSONObject("team").optString("id"));
+                    for (int i = 0; i < teams.length(); i++) {
+                        JSONObject team = teams.getJSONObject(i).getJSONObject("team");
+                        got.add(team.optString("id"));
+                        synchronized (names) {
+                            names.put(team.optString("id"), team.optString("shortDisplayName", team.optString("displayName", "?")));
+                        }
+                    }
                 } catch (Exception e) {
                     AppLog.w("games: clubs of " + l + " not read");
                 }
@@ -169,7 +282,8 @@ final class Games {
             }
         }
         Calendar cal = Calendar.getInstance();
-        if (week.isEmpty() || now - weekAt > WEEK_EVERY) {
+        if (week.isEmpty() || now - weekAt > WEEK_EVERY || farther) {
+            farther = false;
             Map<String, Game> got = new HashMap<>();
             Calendar end = (Calendar) cal.clone();
             end.add(Calendar.DAY_OF_YEAR, 7);
@@ -182,7 +296,7 @@ final class Games {
             // This fork: few games ahead (the season's break): the next months, up to 3, until there are enough to fill
             // the panel, so it still says when the next ones are.
             Calendar ahead = (Calendar) end.clone();
-            for (int i = 0; i < 3 && ahead(got, now) < FEW; i++) {
+            for (int i = 0; i < 3 && ahead(got.values(), now) < FEW; i++) {
                 ahead.add(Calendar.MONTH, 1);
                 String m = new SimpleDateFormat("yyyyMM", Locale.ROOT).format(ahead.getTime());
                 if (months.contains(m)) continue;
@@ -190,9 +304,13 @@ final class Games {
                 for (String[] l : LEAGUES) read(l, m, got);
                 readF1(m, got);
             }
-            week.clear();
-            week.putAll(got);
-            weekAt = now;
+            if (answered) {   // without network, what was there stays, and the next load tries again
+                week.clear();
+                week.putAll(got);
+                weekAt = now;
+            } else {
+                farther = true;
+            }
         }
         // Today's page for the scores: small, and fresh at ESPN.
         String day = new SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(cal.getTime());
@@ -215,6 +333,7 @@ final class Games {
             }
         }
         if (!listings.isEmpty()) for (Game g : week.values()) if (!g.race) g.channels = channels(g);   // else the kept ones stay
+        all = new ArrayList<>(week.values());
         return pick(now);
     }
 
@@ -374,6 +493,7 @@ final class Games {
             AppLog.w("games: f1 " + dates + " not read");
             return;
         }
+        answered = true;
         if (events == null) return;
         SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.ROOT);
         iso.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -429,6 +549,7 @@ final class Games {
             AppLog.w("games: " + league[0] + " not read");
             return;
         }
+        answered = true;
         if (events == null) {
             AppLog.w("games: " + league[0] + " " + dates + ": no events");
             return;
@@ -489,7 +610,7 @@ final class Games {
     }
 
     /** Today's games (on, next, then over), then the next days' to fill MAX; their texts and logos. True if changed. */
-    private boolean pick(long now) {
+    private synchronized boolean pick(long now) {
         Calendar c = Calendar.getInstance();
         c.set(Calendar.HOUR_OF_DAY, 0);
         c.set(Calendar.MINUTE, 0);
@@ -497,7 +618,8 @@ final class Games {
         c.set(Calendar.MILLISECOND, 0);
         long dayStart = c.getTimeInMillis(), dayEnd = dayStart + 24 * 3600_000L;
         List<Game> todays = new ArrayList<>(), later = new ArrayList<>(), far = new ArrayList<>();
-        for (Game g : week.values()) {
+        for (Game g : all) {
+            if (!wanted(g)) continue;
             if (g.start >= dayStart && g.start < dayEnd) todays.add(g);
             else if (g.start >= dayEnd && !"post".equals(g.state)) (g.start < dayStart + WEEK_MS ? later : far).add(g);
         }
@@ -662,7 +784,7 @@ final class Games {
     private void keep() {
         if (dir == null || week.isEmpty()) return;
         try {
-            JSONArray all = new JSONArray();
+            JSONArray list = new JSONArray();
             for (Game g : week.values()) {
                 JSONObject o = new JSONObject();
                 o.put("id", g.id).put("league", g.league).put("home", g.home).put("away", g.away)
@@ -670,9 +792,13 @@ final class Games {
                         .put("detail", g.detail).put("homeId", g.homeId).put("awayId", g.awayId)
                         .put("homeLogoUrl", g.homeLogoUrl).put("awayLogoUrl", g.awayLogoUrl).put("homeFull", g.homeFull).put("awayFull", g.awayFull).put("race", g.race).put("channels", g.channels)
                         .put("venue", g.venue).put("start", g.start);
-                all.put(o);
+                list.put(o);
             }
-            JSONObject root = new JSONObject().put("at", weekAt).put("leagues", LEAGUES.length).put("games", all);
+            JSONObject clubNames;
+            synchronized (names) {
+                clubNames = new JSONObject(names);
+            }
+            JSONObject root = new JSONObject().put("at", weekAt).put("loaded", loadedAt).put("names", clubNames).put("leagues", LEAGUES.length).put("games", list);
             File tmp = new File(dir, KEPT + ".tmp");
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 out.write(root.toString().getBytes(StandardCharsets.UTF_8));
@@ -696,12 +822,12 @@ final class Games {
             JSONObject root = new JSONObject(new String(data, StandardCharsets.UTF_8));
             long at = root.optLong("at");
             if (System.currentTimeMillis() - at > WEEK_MS) return false;   // its far games come again with the network
-            JSONArray all = root.getJSONArray("games");
+            JSONArray list = root.getJSONArray("games");
             Map<String, Game> got = new HashMap<>();
             // Kept by a version without the long names, or with fewer leagues.
             boolean older = root.optInt("leagues") != LEAGUES.length;
-            for (int i = 0; i < all.length(); i++) {
-                JSONObject o = all.getJSONObject(i);
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject o = list.getJSONObject(i);
                 Game g = new Game();
                 g.id = o.getString("id");
                 g.league = o.optString("league");
@@ -727,9 +853,18 @@ final class Games {
             }
             if (got.isEmpty()) return false;
             week.putAll(got);
+            all = new ArrayList<>(got.values());
+            loadedAt = root.optLong("loaded");
+            JSONObject clubNames = root.optJSONObject("names");
+            if (clubNames != null) synchronized (names) {
+                for (java.util.Iterator<String> it = clubNames.keys(); it.hasNext(); ) {
+                    String id = it.next();
+                    names.put(id, clubNames.getString(id));
+                }
+            }
             // The month pages are asked again only once it's 3 hours old; at once if it has no game ahead (this fork:
             // it may come from before the next months were looked for).
-            weekAt = ahead(got, System.currentTimeMillis()) > 0 && !older ? at : 0;
+            weekAt = ahead(got.values(), System.currentTimeMillis()) > 0 && !older ? at : 0;
             return true;
         } catch (Exception e) {
             AppLog.w("games: kept list not read (" + e.getClass().getSimpleName() + ")");

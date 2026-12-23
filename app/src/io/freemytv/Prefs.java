@@ -339,6 +339,13 @@ final class Prefs {
 
     static void setAppsHidden(Set<String> pkgs) { put("appsHidden", android.text.TextUtils.join("\n", pkgs)); }
 
+    /** This fork: the games panel's filter: "League" (its name), "Team" (ESPN's id) and "TeamName"; "" for all. */
+    static String gamesFilter(String what) { return sp().getString("games" + what, ""); }
+
+    static void setGamesFilter(String league, String team, String teamName) {   // quietly: the apps don't change with it
+        sp().edit().putString("gamesLeague", league).putString("gamesTeam", team).putString("gamesTeamName", teamName).apply();
+    }
+
     /** Single items hidden from Continue Watching (holding OK on a card), as WatchNext.hideKey. */
     static Set<String> watchHidden() { return new HashSet<>(sp().getStringSet("watchHidden", new HashSet<>())); }
     static void setWatchHidden(Set<String> keys) { putQuietly("watchHidden", keys); }

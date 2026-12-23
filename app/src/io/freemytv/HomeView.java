@@ -224,6 +224,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private boolean menuFromShelf;   // the app menu was opened on the shelf (else in All Apps)
     private static final int ACT_SHELF = 0, ACT_UNINSTALL = 1, ACT_CANCEL = 2, ACT_MOVE = 3, ACT_OFF_SHELF = 4, ACT_HIDE = 5,
             ACT_UNHIDE = 6;
+    private static final int MENU_ROWS = 9;   // this fork: a longer menu (the teams) scrolls
+    private int menuFirst;           // the first option in view
+    private int menuFilter;          // the games filter's menu: 0 not it, 1 what to filter, 2 the leagues, 3 the teams
+    private int menuChecked = -1;    // the option in use now, with a check mark
+    private List<String> menuTeams = java.util.Collections.emptyList();   // the teams' ids, by option
     private String menuTitle = "", menuSub = "";
     private float menuOptionsTop;
     private Paint menuTitlePaint, menuSubPaint, menuOptionPaint;
@@ -354,11 +359,20 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private float gTintTop = -1, gTintBottom = -1, gTintDay = -1;
     private List<Games.Game> gShown = java.util.Collections.emptyList();
     private String[] gHome = new String[0], gAway = new String[0], gScores = new String[0], gLeagues = new String[0];
-    private String[][] gChannels = new String[0][];
+    private String[] gChannels = new String[0];
     private String[] gVenues = new String[0];
     private int gCount, gScroll, gVisible;
+    /** Where the focus is in the panel: the list, the filter's button or the refresh button. */
+    private static final int G_LIST = 0, G_FILTER = 1, G_REFRESH = 2;
+    private int gFocus;
+    private float gRowH = G_ROW;   // every row as tall as the fullest one, so the panel keeps its size while it scrolls
+    private boolean gLoading;      // the refresh button was pressed: "…" until the answer
+    private String gUpdated = "";
+    private Paint gButton, gTime;
+    private final RectF gFilterRect = new RectF(), gRefreshRect = new RectF();
     private String gHeading = "";
-    private String clockText = "", dateText = "", weatherLine = "";
+    private String clockText = "", dateText = "", weatherLine = "", weatherHighLow = "";
+    private boolean weatherTwoLines;   // the high and low under the condition: together they'd run under the games panel
     /** Centered at the top (this fork): good morning, afternoon, evening or "madrugada", by the hour. */
     private String greeting = "";
     private Paint lGreeting;
@@ -1033,9 +1047,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         gTrack.setStrokeCap(Paint.Cap.ROUND);
         gTrack.setStrokeWidth(4 * k);
         gStatus = Ui.numbers(Ui.semibold, 23 * k, L_DIM);
-        gLeague = Ui.text(Ui.medium, 19 * k, L_DIM);
-        gChannel = Ui.text(Ui.semibold, 19 * k, L_INK);
-        gVenue = Ui.text(Ui.medium, 17 * k, L_DIM);
+        gLeague = Ui.text(Ui.displaySemibold, 23 * k, L_INK);
+        gLeague.setTextAlign(Paint.Align.CENTER);
+        gChannel = Ui.text(Ui.medium, 19 * k, L_DIM);
+        gChannel.setTextAlign(Paint.Align.CENTER);
+        gButton = Ui.text(Ui.semibold, 24 * k, L_INK);
+        gButton.setTextAlign(Paint.Align.CENTER);
+        gTime = Ui.numbers(Ui.medium, 22 * k, L_DIM);
+        gTime.setTextAlign(Paint.Align.RIGHT);
+        gVenue = Ui.text(Ui.medium, 21 * k, L_INK);
         gVenue.setTextAlign(Paint.Align.CENTER);
         gTeam = Ui.text(Ui.semibold, 26 * k, L_INK);
         gScore = Ui.numbers(Ui.semibold, 30 * k, L_INK);
@@ -1889,7 +1909,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         playingTabCap = Ui.cap(lQuote);
         playingClockCap = Ui.cap(lClockQuote);
         fitPaint.set(lClockQuote);
-        playingClock = TextUtils.ellipsize(now, fitPaint, (CONTENT_R - MARGIN - 60) * k, TextUtils.TruncateAt.END).toString();
+        playingClock = TextUtils.ellipsize(now, fitPaint, (G_LEFT - 24 - MARGIN - 60) * k, TextUtils.TruncateAt.END).toString();
     }
 
     /** Coin logo + price in the configured currency, in a row at the right end of the tab bar. */
@@ -1909,7 +1929,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         String line = clock ? playingClock : playingTab;
         if (line != null) {
             float cap = clock ? playingClockCap : playingTabCap, gap = cap * 0.6f;
-            float base = clock ? L_QUOTES_BASE * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + cap / 2;
+            float base = clock ? (L_QUOTES_BASE + (weatherTwoLines ? 46 : 0)) * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + cap / 2;
             float x = clock ? MARGIN * k : right - playingTabWidth - gap - NowPlaying.barsWidth(cap);
             NowPlaying.drawBars(c, x, base, cap, text, SystemClock.uptimeMillis() < barsUntil, barRect);
             c.drawText(line, x + NowPlaying.barsWidth(cap) + gap, base, text);
@@ -1927,7 +1947,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             q = quotes = new Quotes(coins, data.prices, text);
         }
         // On the tab row, at the right.
-        float base = clock ? L_QUOTES_BASE * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + q.halfCap;
+        float base = clock ? (L_QUOTES_BASE + (weatherTwoLines ? 46 : 0)) * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + q.halfCap;
         float cap = q.cap, gap = (clock ? 8 : 6) * k, spacing = (clock ? 32 : 24) * k;
         float total = spacing * (n - 1);
         for (int i = 0; i < n; i++) total += q.glyphs[i] + gap + q.widths[i];
@@ -3067,6 +3087,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
             return;
         }
+        if (gamesShown() && (gFilterRect.contains(x, y) || gRefreshRect.contains(x, y))) {
+            zone = Z_GAMES;
+            gFocus = gFilterRect.contains(x, y) ? G_FILTER : G_REFRESH;
+            gamesFocus();
+            retarget(false);
+            activate();
+            return;
+        }
         int hit = topAt(x, y);
         if (hit >= 0) {
             zone = Z_TOP;
@@ -3102,7 +3130,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** The menu's row under a point, if any. */
     private int menuAt(float x, float y) {
-        for (int i = 0; i < menuOptions.length; i++) {
+        for (int i = menuFirst; i < Math.min(menuOptions.length, menuFirst + MENU_ROWS); i++) {
             menuRow(i, hitBox);
             if (hitBox.contains(x, y)) return i;
         }
@@ -3431,7 +3459,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void activate() {
         wake();
-        if (zone == Z_GAMES || zone == Z_INFO) return;   // the games panel and the box are only read
+        if (!menuOpen && zone == Z_GAMES && !sheetOpen && gFocus != G_LIST) {
+            pressGames();
+            return;
+        }
+        if (!menuOpen && (zone == Z_GAMES || zone == Z_INFO)) return;   // the games and the box are only read
         if (reordering) {   // TalkBack's click while moving an app: drop it
             dropReorder();
             return;
@@ -3926,7 +3958,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 break;
             case MENU_ITEMS:
                 if (!menuOpen || i >= menuOptions.length) return false;
-                menuRow(i, a11yRect);
+                menuRow(Math.max(menuFirst, Math.min(menuFirst + MENU_ROWS - 1, i)), a11yRect);
                 dy = 0;
                 break;
             case GRID: {
@@ -4523,6 +4555,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         menuItem = watching.get(watchIndex);
         menuApp = null;
         menuRed = 0;
+        plainMenu();
         float width = (MENU_W - 2 * MENU_PAD) * k;
         String title = menuItem.title + (menuItem.episode != null ? " · " + menuItem.episode : "");
         menuTitle = TextUtils.ellipsize(title, new TextPaint(menuTitlePaint), width, TextUtils.TruncateAt.END).toString();
@@ -4546,7 +4579,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** The panel, centered on the screen: title, the app's name (if known) and the three options. */
     private void layoutMenu() {
-        float rows = (MENU_PAD + 34 + (menuSub.isEmpty() ? 0 : 38) + 32 + (menuOptions.length - 1) * MENU_STEP + MENU_ROW
+        float rows = (MENU_PAD + 34 + (menuSub.isEmpty() ? 0 : 38) + 32 + (Math.min(MENU_ROWS, menuOptions.length) - 1) * MENU_STEP + MENU_ROW
                 + MENU_INSET) * k;
         float left = (w - MENU_W * k) / 2, top = (h - rows) / 2;
         menuPanel.set(left, top, left + MENU_W * k, top + rows);
@@ -4554,7 +4587,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void menuRow(int i, RectF out) {
-        float y = menuOptionsTop + i * MENU_STEP * k;
+        float y = menuOptionsTop + (i - menuFirst) * MENU_STEP * k;
         out.set(menuPanel.left + MENU_INSET * k, y, menuPanel.right - MENU_INSET * k, y + MENU_ROW * k);
     }
 
@@ -4599,7 +4632,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     if (e.getRepeatCount() == 0) backDown = true;
                 } else {
                     if (backDown && !e.isCanceled()) {
+                        boolean list = menuFilter > 1;   // from the leagues or the teams, back to the filter's first menu
                         closeMenu(false);
+                        if (list) showGamesFilter();
                         click.move();
                     }
                     backDown = false;
@@ -4615,6 +4650,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (next == menuIndex) return;
         menuIndex = next;
         menuPick.target = next;
+        if (showMenuRow()) menuPick.snap(next);   // the list moved under the pill: it stays on its row
         menuLayer.invalidate();
         wake();
         click.move();
@@ -4626,6 +4662,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         HomeApps.Item app = menuApp;
         int choice = menuIndex;
         closeMenu(false);
+        if (menuFilter != 0) {
+            pickGamesFilter(choice);
+            return;
+        }
         if (app != null) {
             pickAppMenu(app, choice);
             return;
@@ -4641,6 +4681,90 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         } else {
             click.move();
         }
+    }
+
+    // MARK: - This fork: the games panel's filter (OK on its button): a league, a team, or everything
+
+    private void plainMenu() {
+        menuFilter = 0;
+        menuFirst = 0;
+        menuChecked = -1;
+    }
+
+    /** Scrolls the menu's list until the option in focus is in view. True if it moved. */
+    private boolean showMenuRow() {
+        int was = menuFirst, last = Math.max(0, menuOptions.length - MENU_ROWS);
+        menuFirst = Math.max(0, Math.min(last, Math.max(menuIndex - MENU_ROWS + 1, Math.min(menuFirst, menuIndex))));
+        return menuFirst != was;
+    }
+
+    private void openFilterMenu(int which, String title, String[] options, int index, int checked) {
+        if (menuOpen || menuTitlePaint == null) return;
+        menuItem = null;
+        menuApp = null;
+        menuRed = -1;
+        menuFilter = which;
+        menuTitle = title;
+        menuSub = "";
+        menuOptions = options;
+        float room = (MENU_W - 2 * MENU_INSET - 28 - 80) * k;
+        for (int i = 0; i < options.length; i++) options[i] = fit(options[i], menuOptionPaint, room);
+        menuChecked = checked;
+        menuIndex = index;
+        // The option in use in the middle of the list, not at its edge.
+        menuFirst = Math.max(0, Math.min(Math.max(0, options.length - MENU_ROWS), index - MENU_ROWS / 2));
+        layoutMenu();
+        menuOpen = true;
+        menuPick.snap(index);
+        menu.target = 1;
+        menuLayer.setVisibility(VISIBLE);
+        menuLayer.invalidate();
+        wake();
+        click.open();
+        spoken.focusMoved();
+    }
+
+    private void showGamesFilter() {
+        String all = Ui.tr("games|all");
+        openFilterMenu(1, Ui.tr("games|Filter games"), new String[] {
+                Ui.trf("games|League: {name}", "name", games.league().isEmpty() ? all : games.league()),
+                Ui.trf("games|Team: {name}", "name", games.team().isEmpty() ? all : games.teamName()),
+                Ui.tr("games|Show all games")}, 0, -1);
+    }
+
+    private void pickGamesFilter(int choice) {
+        if (menuFilter == 1) {
+            if (choice == 0) {
+                List<String> names = new ArrayList<>(Games.leagueNames());
+                int now = games.league().isEmpty() ? 0 : names.indexOf(games.league()) + 1;
+                names.add(0, Ui.tr("games|All leagues"));
+                openFilterMenu(2, Ui.tr("games|League"), names.toArray(new String[0]), now, now);
+            } else if (choice == 1) {
+                java.util.Map<String, String> teams = games.teams();
+                List<String> names = new ArrayList<>(teams.keySet()), ids = new ArrayList<>(teams.values());
+                int now = games.team().isEmpty() ? 0 : Math.max(0, ids.indexOf(games.team()) + 1);
+                names.add(0, Ui.tr("games|All teams"));
+                ids.add(0, "");
+                menuTeams = ids;
+                openFilterMenu(3, Ui.tr("games|Team"), names.toArray(new String[0]), now, now);
+            } else {
+                filterGames("", "", "");
+            }
+        } else if (menuFilter == 2) {
+            filterGames(choice == 0 ? "" : Games.leagueNames().get(choice - 1), games.team(), games.teamName());
+        } else if (choice < menuTeams.size()) {
+            String id = menuTeams.get(choice), name = "";
+            for (java.util.Map.Entry<String, String> e : games.teams().entrySet()) if (e.getValue().equals(id)) name = e.getKey();
+            filterGames(games.league(), id, name);
+        }
+    }
+
+    private void filterGames(String league, String team, String name) {
+        click.open();
+        gScroll = 0;
+        gLoading = true;
+        games.filter(getContext(), league, team, name, () -> post(HomeView.this::gamesChanged));
+        gamesChanged();
     }
 
     // MARK: - This fork: holding OK on an app in All Apps opens its menu
@@ -4684,6 +4808,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void openAppMenu(HomeApps.Item it, int[] acts) {
         menuApp = it;
         menuItem = null;
+        plainMenu();
         menuActs = acts;
         menuOptions = new String[acts.length];
         for (int i = 0; i < acts.length; i++) {
@@ -4841,16 +4966,29 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         // The focus pill slides between the options.
         float rowR = (MENU_R - MENU_INSET) * k, pick = menuPick.value;
         menuRow(0, tmp);
-        tmp.offset(0, pick * MENU_STEP * k);
+        tmp.offset(0, Math.max(menuFirst, Math.min(menuFirst + MENU_ROWS - 1, pick)) * MENU_STEP * k);
         fill.setColor(Ui.alpha(tone(L_INK, WHITE), a));
         c.drawRoundRect(tmp, rowR, rowR, fill);
         int ink = tone(L_INK, WHITE), onPill = tone(WHITE, L_INK);
-        for (int i = 0; i < menuOptions.length; i++) {
+        for (int i = menuFirst; i < Math.min(menuOptions.length, menuFirst + MENU_ROWS); i++) {
             menuRow(i, tmp);
             float f = Ui.clamp(1 - Math.abs(pick - i));
             int base = i == menuRed ? tone(0xFFD70015, 0xFFFF6961) : ink;   // the destructive one: red
             menuOptionPaint.setColor(Ui.alpha(blend(base, onPill, f), a));
             c.drawText(menuOptions[i], tmp.left + 28 * k, tmp.centerY() + Ui.halfCap(menuOptionPaint), menuOptionPaint);
+            if (i == menuChecked) {
+                Symbols.draw(getContext(), c, "check", tmp.right - 44 * k, tmp.centerY(), 32 * k, menuOptionPaint.getColor());
+            }
+        }
+        int more = Ui.alpha(tone(L_DIM, 0xFF98989D), a);
+        float moreX = menuPanel.right - (MENU_PAD + 10) * k, moreY = menuPanel.top + (MENU_PAD + 22) * k;
+        if (menuOptions.length > MENU_ROWS) {   // more above or below: the arrows beside the title
+            c.save();
+            c.rotate(180, moreX - 40 * k, moreY);
+            Symbols.draw(getContext(), c, "chevron_down", moreX - 40 * k, moreY, 32 * k, menuFirst > 0 ? more : Ui.alpha(more, 0.3f * a));
+            c.restore();
+            Symbols.draw(getContext(), c, "chevron_down", moreX, moreY, 32 * k,
+                    menuFirst + MENU_ROWS < menuOptions.length ? more : Ui.alpha(more, 0.3f * a));
         }
         c.restore();
     }
@@ -5086,38 +5224,38 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     };
 
     private void gamesChanged() {
+        if (gLoading && !games.loading()) gLoading = false;
         fitGames();
         heroDirty = true;
         heroLayer.invalidate();
     }
 
-    /** The games to draw and their names cut to fit, made when they change (never while drawing). */
     // The panel's measures (1920x1080 space): from just right of the clock to the content's edge, below the corner
-    // buttons' names and above the shelf. Each game is one low row: time and league | channels | teams over stadium.
-    private static final float G_LEFT = 690, G_TOP = 200, G_BOTTOM = 790, G_HEAD = 72, G_ROW = 66, G_GAP = 8,
-            G_CHANNELS = 270, G_CHANNELS_W = 250;
+    // buttons' names and above the shelf. Each game is one card: time and league, the teams, the stadium, the channels.
+    // G_ROW holds the time and the teams; a line more for the stadium and one for the channels.
+    private static final float G_LEFT = 690, G_TOP = 200, G_BOTTOM = 790, G_HEAD = 72, G_ROW = 72, G_VENUE = 24, G_LINE = 23,
+            G_GAP = 8;
 
-    /** The games to draw, their names cut to fit and their channels in lines, made when they change (never while drawing). */
+    /** The games to draw and their names cut to fit, made when they change (never while drawing). */
     private void fitGames() {
         if (gTeam == null) return;
         List<Games.Game> list = games.shown();
-        float cx = gamesCenter(), room = cx - 66 * k - (G_LEFT + G_CHANNELS + G_CHANNELS_W + 16) * k,
-                roomAway = CONTENT_R * k - 34 * k - (cx + 128 * k);
+        float cx = gamesCenter(), wide = (CONTENT_R - G_LEFT - 68) * k,
+                room = cx - 66 * k - (G_LEFT + 34) * k, roomAway = CONTENT_R * k - 34 * k - (cx + 128 * k);
         int size = list.size();
         String[] home = new String[size], away = new String[size], scores = new String[size], leagues = new String[size];
-        String[][] chans = new String[size][];
-        String[] venues = new String[size];
-        int n = 0;
+        String[] chans = new String[size], venues = new String[size];
+        float row = G_ROW;
         for (int i = 0; i < size; i++) {
             Games.Game g = list.get(i);
             home[i] = fit(g.home, gTeam, room);
             away[i] = fit(g.away, gTeam, roomAway);
-            leagues[i] = fit(g.league, gLeague, (G_CHANNELS - 34 - 12) * k);
-            chans[i] = channelLines(g.channels, G_CHANNELS_W * k);
-            venues[i] = fit(g.venue, gVenue, CONTENT_R * k - 34 * k - (G_LEFT + G_CHANNELS + G_CHANNELS_W + 16) * k);
+            leagues[i] = fit(g.league, gLeague, wide / 2);
+            chans[i] = channelLine(g.channels, wide);
+            venues[i] = fit(g.venue, gVenue, wide);
             boolean started = !"pre".equals(g.state) && !g.homeScore.isEmpty();
             scores[i] = g.race ? "" : started ? g.homeScore + " \u2013 " + g.awayScore : "\u00d7";   // F1: no "×" (this fork)
-            n++;
+            row = Math.max(row, rowHeight(venues[i], chans[i]));
         }
         gHome = home;
         gAway = away;
@@ -5125,50 +5263,35 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         gLeagues = leagues;
         gChannels = chans;
         gVenues = venues;
-        gCount = n;
-        gVisible = (int) ((G_BOTTOM - G_TOP - G_HEAD + G_GAP) / (G_ROW + G_GAP));
-        gScroll = Math.max(0, Math.min(gScroll, n - gVisible));
-        if (zone == Z_GAMES && n == 0) {   // the panel went away under the focus
+        gCount = size;
+        gRowH = row;
+        gVisible = (int) ((G_BOTTOM - G_TOP - G_HEAD - 4 + G_GAP) / (gRowH + G_GAP));
+        gScroll = Math.max(0, Math.min(gScroll, size - gVisible));
+        long at = games.loadedAt();
+        gUpdated = gLoading ? "\u2026" : at == 0 ? ""
+                : new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date(at));
+        gShown = list;
+        gHeading = games.today() ? Ui.tr("games|Today's games") : Ui.tr("games|Next games");
+        if (size == 0 && gFocus == G_LIST) gFocus = G_FILTER;   // nothing to scroll: the buttons
+        if (zone == Z_GAMES && !gamesShown()) {   // the panel went away under the focus
             zone = Z_SHELF;
             retarget(false);
         }
-        gShown = list;
-        gHeading = games.today() ? Ui.tr("games|Today's games") : Ui.tr("games|Next games");
     }
 
-    /**
-     * Where it's on, in up to two lines of whole channels ("Record, Premiere," / "CazéTV"); what still doesn't fit
-     * ends the last line as "+1". None when unknown.
-     */
-    private String[] channelLines(String channels, float room) {
-        if (channels.isEmpty()) return new String[0];
-        String[] all = channels.split(", ");
-        List<String> lines = new java.util.ArrayList<>();
-        StringBuilder line = new StringBuilder();
-        int i = 0;
-        for (; i < all.length; i++) {
-            String next = line.length() == 0 ? all[i] : line + ", " + all[i];
-            if (gChannel.measureText(next) <= room || line.length() == 0) {
-                line.setLength(0);
-                line.append(next);
-                continue;
-            }
-            if (lines.size() == 1) break;   // two lines at most
-            lines.add(line.toString());
-            line.setLength(0);
-            line.append(all[i]);
+    private static float rowHeight(String venue, String channels) {
+        return G_ROW + (venue.isEmpty() ? 0 : G_VENUE) + (channels.isEmpty() ? 0 : G_LINE);
+    }
+
+    /** Where it's on, in one line of whole channels; what doesn't fit ends it as "+1". "" when unknown. */
+    private String channelLine(String channels, float room) {
+        String line = channels;
+        int more = 0;
+        while (gChannel.measureText(more == 0 ? line : line + " +" + more) > room && line.contains(", ")) {
+            line = line.substring(0, line.lastIndexOf(", "));
+            more++;
         }
-        String last = line.toString();
-        if (i < all.length) {   // some didn't fit: "+N" on the last line, a channel giving way if needed
-            int more = all.length - i;
-            while (gChannel.measureText(last + " +" + more) > room && last.contains(", ")) {
-                last = last.substring(0, last.lastIndexOf(", "));
-                more++;
-            }
-            last = last + " +" + more;
-        }
-        lines.add(fit(last, gChannel, room));
-        return lines.toArray(new String[0]);
+        return fit(more == 0 ? line : line + " +" + more, gChannel, room);
     }
 
     /** A name in its room: smaller is not an option here (one size per row), so the end goes. */
@@ -5180,36 +5303,45 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** The x of the score column. */
     private float gamesCenter() {
-        return 1500 * k;
+        return (G_LEFT + CONTENT_R) / 2 * k;
     }
 
     /**
-     * The panel at the right of the clock: each game on its own soft card, in one low row: the time or state over the
-     * league, the channels, and home, crests and score, away over the stadium.
+     * The panel at the right of the clock. At its top the filter's button, the title, the refresh button and the time of
+     * the last answer; then each game on its own soft card: the time or state and the league, home, crests and score,
+     * away, the stadium and the channels.
      */
     private void drawGames(Canvas c) {
         List<Games.Game> list = gShown;
+        if (!gamesShown() || gTitle == null) return;
         int total = Math.min(gCount, list.size());
-        if (total == 0 || gTitle == null) return;
         int from = Math.min(gScroll, Math.max(0, total - 1)), to = Math.min(total, from + gVisible);
-        float left = G_LEFT * k, right = CONTENT_R * k, top = G_TOP * k;
-        gamesCard.set(left, top, right, top + (G_HEAD + (to - from) * (G_ROW + G_GAP) - G_GAP + 12) * k);
+        float left = G_LEFT * k, right = CONTENT_R * k, top = G_TOP * k, cx = gamesCenter();
+        float rows = total == 0 ? G_ROW + G_GAP : (to - from) * (gRowH + G_GAP);
+        gamesCard.set(left, top, right, top + (G_HEAD + rows - G_GAP + 12) * k);
         drawerCard(c, gamesCard);
         int ink = tone(L_INK, WHITE), dim = tone(L_DIM, 0xB3FFFFFF);
         gTitle.setColor(ink);
         gRow.setColor(tone(0x142C5AA0, 0x17FFFFFF));   // each game on its own soft card (this fork: a touch of blue)
-        gLeague.setColor(dim);
-        gChannel.setColor(ink);
-        gVenue.setColor(dim);
+        gLeague.setColor(ink);
+        gChannel.setColor(dim);
+        gVenue.setColor(ink);
         gTeam.setColor(ink);
         gScore.setColor(ink);
-        c.drawText(gHeading, (left + right) / 2, top + 50 * k, gTitle);
-        float cx = gamesCenter(), logo = 36 * k, chX = left + G_CHANNELS * k;
+        c.drawText(gHeading, cx, top + 50 * k, gTitle);
+        gTime.setColor(dim);
+        c.drawText(gUpdated, right - 28 * k, top + 47 * k, gTime);
+        float timeW = Math.max(gTime.measureText("00:00"), gTime.measureText(gUpdated));
+        gRefreshRect.set(right - 28 * k - timeW - 56 * k, top + 17 * k, right - 28 * k - timeW - 12 * k, top + 61 * k);
+        c.drawRoundRect(gRefreshRect, 22 * k, 22 * k, gRow);
+        Symbols.draw(getContext(), c, "refresh", gRefreshRect.centerX(), gRefreshRect.centerY(), 28 * k, ink);
+        float logo = 36 * k;
         for (int i = from; i < to; i++) {
             Games.Game g = list.get(i);
-            float y = top + (G_HEAD + (i - from) * (G_ROW + G_GAP)) * k;
-            cell.set(left + 16 * k, y, right - 16 * k, y + G_ROW * k);
+            float y = top + (G_HEAD + (i - from) * (gRowH + G_GAP)) * k;
+            cell.set(left + 16 * k, y, right - 16 * k, y + gRowH * k);
             c.drawRoundRect(cell, 18 * k, 18 * k, gRow);
+            y += (gRowH - rowHeight(gVenues[i], gChannels[i])) / 2 * k;   // a game without channels: its lines in the middle
             if (g.live()) {
                 gStatus.setColor(0xFFE0382E);
                 c.drawCircle(left + 40 * k, y + 18 * k, 6 * k, gDot);
@@ -5218,10 +5350,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 gStatus.setColor(dim);
                 c.drawText(g.status, left + 34 * k, y + 26 * k, gStatus);
             }
-            c.drawText(gLeagues[i], left + 34 * k, y + 52 * k, gLeague);
-            for (int j = 0; j < gChannels[i].length; j++) c.drawText(gChannels[i][j], chX, y + (26 + 24 * j) * k, gChannel);
-            boolean place = !gVenues[i].isEmpty();
-            float mid = y + (place ? 22 : 33) * k, base = mid + 9 * k;
+            c.drawText(gLeagues[i], cx, y + 26 * k, gLeague);
+            float mid = y + 52 * k, base = mid + 9 * k;
             c.drawText(gHome[i], cx - 66 * k - gTeam.measureText(gHome[i]), base, gTeam);
             if (g.homeLogo != null) {
                 gLogoRect.set(cx - 56 * k, mid - logo / 2, cx - 56 * k + logo, mid + logo / 2);
@@ -5233,7 +5363,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 c.drawBitmap(g.awayLogo, null, gLogoRect, gLogo);
             }
             c.drawText(gAway[i], cx + 128 * k, base, gTeam);
-            if (place) c.drawText(gVenues[i], cx + 30 * k, y + 58 * k, gVenue);
+            float line = y + 67 * k;
+            if (!gVenues[i].isEmpty()) {
+                line += G_VENUE * k;
+                c.drawText(gVenues[i], cx, line - 2 * k, gVenue);
+            }
+            if (!gChannels[i].isEmpty()) c.drawText(gChannels[i], cx, line + (G_LINE - 1) * k, gChannel);
+        }
+        if (total == 0) {
+            gTime.setTextAlign(Paint.Align.CENTER);
+            c.drawText(gLoading || games.loadedAt() == 0 ? Ui.tr("games|Looking for games…")
+                    : Ui.tr("games|No games found for this filter."), cx, top + (G_HEAD + 44) * k, gTime);
+            gTime.setTextAlign(Paint.Align.RIGHT);
         }
         if (night < 0.999f && bgTo == null) {   // over your photo the panel keeps the photo's colors
             // This fork: by day the whole panel (its glass and the games' cards) takes the sky behind it, as in the
@@ -5277,8 +5418,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             c.drawRoundRect(gamesCard, 30 * k, 30 * k, gAdd);
             c.drawRoundRect(gamesCard, 30 * k, 30 * k, gGlow);
         }
+        // The filter's button over the sky's colors: with a filter on, its red stays red.
+        String word = Ui.tr("games|Filter");
+        gFilterRect.set(left + 20 * k, top + 17 * k, left + 60 * k + gButton.measureText(word), top + 61 * k);
+        gStatus.setColor(0xFFE0382E);
+        c.drawRoundRect(gFilterRect, 16 * k, 16 * k, games.filtered() ? gStatus : gRow);
+        gButton.setColor(games.filtered() ? WHITE : ink);
+        c.drawText(word, gFilterRect.centerX(), gFilterRect.centerY() + Ui.halfCap(gButton), gButton);
         boolean focused = zone == Z_GAMES && !sheetOpen && !drawerOpen;
-        if (focused) {
+        if (focused && gFocus != G_LIST) {
+            gRing.setColor(ink);
+            tmp.set(gFocus == G_FILTER ? gFilterRect : gRefreshRect);
+            tmp.inset(-4 * k, -4 * k);
+            float r = (gFocus == G_FILTER ? 20 : 26) * k;
+            c.drawRoundRect(tmp, r, r, gRing);
+        } else if (focused) {
             gRing.setColor(tone(L_INK, WHITE));
             float r = 30 * k + 2 * k;
             tmp.set(gamesCard);
@@ -5316,7 +5470,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (zone != Z_INFO || sheetOpen || drawerOpen || gRing == null) return;
         // As tall as the games panel beside it: the same top, the same bottom; never shorter than the clock and the
         // weather (this fork: a panel of one game left them out).
-        float bottom = Math.max(652 * k, gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : 0);
+        float bottom = Math.max((weatherTwoLines ? 698 : 652) * k, gamesShown() && gamesCard.bottom > 0 ? gamesCard.bottom : 0);
         infoCard.set((MARGIN - 28) * k, G_TOP * k, (G_LEFT - 22) * k, bottom);
         gRing.setColor(tone(L_INK, WHITE));
         c.drawRoundRect(infoCard, 30 * k, 30 * k, gRing);
@@ -5355,9 +5509,47 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         return true;
     }
 
-    /** The panel shows (the clock is at the top and there are games). */
+    /** The panel shows: the clock is at the top and there are games, or a filter that leaves none (to change it). */
     private boolean gamesShown() {
-        return clockMode() && gCount > 0;
+        return clockMode() && (gCount > 0 || games.filtered());
+    }
+
+    private void gamesFocus() {
+        heroDirty = true;
+        heroLayer.invalidate();
+    }
+
+    /** OK on one of the panel's buttons. */
+    private void pressGames() {
+        if (gFocus == G_FILTER) {
+            showGamesFilter();
+            return;
+        }
+        click.open();
+        gLoading = true;
+        games.refresh(getContext(), () -> post(HomeView.this::gamesChanged));
+        gamesChanged();
+    }
+
+    /** The arrows inside the panel: its two buttons, then the list. True if the focus stayed in it. */
+    private boolean moveGames(int dx, int dy) {
+        if (gFocus == G_LIST) {
+            if (dx != 0) return dx > 0;
+            if (scrollGames(dy)) return true;
+            if (dy > 0) return false;
+            gFocus = G_FILTER;
+        } else if (dx != 0) {
+            int next = gFocus + dx;
+            if (next > G_REFRESH) return true;
+            if (next < G_FILTER) return false;
+            gFocus = next;
+        } else {
+            if (dy < 0 || gCount == 0) return false;
+            gFocus = G_LIST;
+        }
+        gamesFocus();
+        click.move();
+        return true;
     }
 
     private void drawClock(Canvas c) {
@@ -5382,14 +5574,22 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             weatherLineAt = data.weatherAt;
             weatherLinePrefs = Prefs.version;
             weatherLineLanguage = Ui.language;
-            weatherLine = HomeData.degrees(wx.temp) + "  " + HomeData.condition(wx.code, wx.isDay) + "   "
-                    + HomeData.highLow(wx, "  ");
+            weatherLine = HomeData.degrees(wx.temp) + "  " + HomeData.condition(wx.code, wx.isDay);
+            weatherHighLow = HomeData.highLow(wx, "  ");
         }
         float size = 40 * k, base = L_WEATHER_BASE * k;
         String symbol = Symbols.weather(wx.code, wx.isDay);
         float sw = Symbols.width(getContext(), symbol, size);
         Symbols.draw(getContext(), c, symbol, x + sw / 2, base - Ui.halfCap(lWeather), size, lWeather.getColor());
-        c.drawText(weatherLine, x + sw + 16 * k, base, lWeather);
+        float tx = x + sw + 16 * k, room = (G_LEFT - 24) * k - tx;
+        String whole = weatherHighLow.isEmpty() ? weatherLine : weatherLine + "   " + weatherHighLow;
+        weatherTwoLines = !weatherHighLow.isEmpty() && lWeather.measureText(whole) > room;
+        String first = weatherTwoLines ? weatherLine : whole;
+        float wide = lWeather.measureText(first), was = lWeather.getTextSize();
+        if (wide > room) lWeather.setTextSize(was * room / wide);   // a long condition shrinks a little, as the date
+        c.drawText(first, tx, base, lWeather);
+        lWeather.setTextSize(was);
+        if (weatherTwoLines) c.drawText(weatherHighLow, tx, base + 46 * k, lWeather);
     }
 
     /**
@@ -5625,6 +5825,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 if (dx > 0) {
                     if (!gamesShown()) return true;
                     zone = Z_GAMES;
+                    gFocus = gCount > 0 ? G_LIST : G_FILTER;
                 } else if (dx < 0) {
                     return true;
                 } else if (dy < 0) {
@@ -5636,14 +5837,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 }
                 break;
             case Z_GAMES:
+                if (moveGames(dx, dy)) return true;
                 if (dx < 0) {   // back to the box on the left
                     zone = Z_INFO;
                     heroDirty = true;
                     heroLayer.invalidate();
                     break;
                 }
-                if (dy == 0) return true;   // nothing at its right
-                if (scrollGames(dy)) return true;
                 heroDirty = true;   // the ring goes
                 heroLayer.invalidate();
                 if (dy > 0) {
