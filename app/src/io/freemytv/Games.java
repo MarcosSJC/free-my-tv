@@ -171,10 +171,13 @@ final class Games {
         return busy.get();
     }
 
+    /** The filter's name for Formula 1: its own choice, apart from football's leagues. */
+    static final String F1 = "Fórmula 1";
+
+    /** Football's leagues that can be picked. */
     static List<String> leagueNames() {
         List<String> out = new ArrayList<>();
         for (String[] l : LEAGUES) out.add(l[1]);
-        out.add("Fórmula 1");
         return out;
     }
 
@@ -455,7 +458,7 @@ final class Games {
         return out;
     }
 
-    // MARK: - Formula 1 (this fork): qualifying, sprint and race of each GP, from ESPN's racing scoreboard
+    // MARK: - Formula 1 (this fork): practice, qualifying, sprint and race of each GP, from ESPN's racing scoreboard
 
     private static final String F1_LOGO = "https://a.espncdn.com/i/teamlogos/leagues/500/f1.png";
     /** The words of ESPN's name ("Qatar Airways Australian Grand Prix") and the GP's name in Brazil; first match wins. */
@@ -481,9 +484,9 @@ final class Games {
     }
 
     /**
-     * Formula 1 for a date (yyyyMMdd) or a month (yyyyMM): each GP's qualifying, sprint and race, one game each. Where
-     * to watch it in Brazil by the Globo deal (2026-28): the race on Globo, SporTV and F1 TV; qualifying and sprint on
-     * SporTV and F1 TV (no listing says which SporTV, or which races Globo leaves out).
+     * Formula 1 for a date (yyyyMMdd) or a month (yyyyMM): each GP's practices, qualifying, sprint and race, one game each. Where
+     * to watch it in Brazil by the Globo deal (2026-28): the race on Globo, SporTV and F1 TV; practice, qualifying
+     * and sprint on SporTV and F1 TV (no listing says which SporTV, or which races Globo leaves out).
      */
     private void readF1(String dates, Map<String, Game> into) {
         JSONArray events;
@@ -512,12 +515,13 @@ final class Games {
                     JSONObject comp = comps.getJSONObject(j);
                     String kind = comp.optJSONObject("type") == null ? "" : comp.getJSONObject("type").optString("abbreviation");
                     String session = "Race".equals(kind) ? "Corrida" : "Qual".equals(kind) ? "Classificação"
-                            : "SR".equals(kind) ? "Sprint" : null;
-                    if (session == null) continue;   // practice and the sprint's qualifying left out
+                            : "SR".equals(kind) ? "Sprint" : "SS".equals(kind) ? "Classificação da Sprint"
+                            : kind.matches("FP[1-3]") ? "Treino livre " + kind.charAt(2) : null;
+                    if (session == null) continue;
                     Game g = new Game();
                     g.race = true;
                     g.id = "f1-" + e.getString("id") + "-" + kind;
-                    g.league = "Fórmula 1";
+                    g.league = F1;
                     g.start = iso.parse(comp.getString("date")).getTime();
                     g.home = gp;
                     g.homeId = "f1";
@@ -779,6 +783,8 @@ final class Games {
     // MARK: - The last week's games, on disk (this fork): shown at once when the home screen starts again
 
     private static final String KEPT = "games.json";
+    /** What a load reads: raised when it reads more, so a list kept by an older version is read again at once. */
+    private static final int KEPT_VERSION = 2;   // 2: Formula 1's practices
 
     /** The week as read last, with when; written after each load. */
     private void keep() {
@@ -798,7 +804,7 @@ final class Games {
             synchronized (names) {
                 clubNames = new JSONObject(names);
             }
-            JSONObject root = new JSONObject().put("at", weekAt).put("loaded", loadedAt).put("names", clubNames).put("leagues", LEAGUES.length).put("games", list);
+            JSONObject root = new JSONObject().put("at", weekAt).put("loaded", loadedAt).put("names", clubNames).put("version", KEPT_VERSION).put("leagues", LEAGUES.length).put("games", list);
             File tmp = new File(dir, KEPT + ".tmp");
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 out.write(root.toString().getBytes(StandardCharsets.UTF_8));
@@ -825,7 +831,7 @@ final class Games {
             JSONArray list = root.getJSONArray("games");
             Map<String, Game> got = new HashMap<>();
             // Kept by a version without the long names, or with fewer leagues.
-            boolean older = root.optInt("leagues") != LEAGUES.length;
+            boolean older = root.optInt("leagues") != LEAGUES.length || root.optInt("version") != KEPT_VERSION;
             for (int i = 0; i < list.length(); i++) {
                 JSONObject o = list.getJSONObject(i);
                 Game g = new Game();

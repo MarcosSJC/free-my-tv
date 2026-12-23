@@ -4683,7 +4683,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
     }
 
-    // MARK: - This fork: the games panel's filter (OK on its button): a league, a team, or everything
+    // MARK: - This fork: the games panel's filter (OK on its button): a league, a team, Formula 1, or everything
 
     private void plainMenu() {
         menuFilter = 0;
@@ -4726,17 +4726,19 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void showGamesFilter() {
         String all = Ui.tr("games|all");
+        boolean f1 = games.league().equals(Games.F1);
         openFilterMenu(1, Ui.tr("games|Filter games"), new String[] {
-                Ui.trf("games|League: {name}", "name", games.league().isEmpty() ? all : games.league()),
+                Ui.trf("games|League: {name}", "name", games.league().isEmpty() || f1 ? all : games.league()),
                 Ui.trf("games|Team: {name}", "name", games.team().isEmpty() ? all : games.teamName()),
-                Ui.tr("games|Show all games")}, 0, -1);
+                Games.F1,
+                Ui.tr("games|Show all games")}, f1 ? 2 : 0, f1 ? 2 : -1);
     }
 
     private void pickGamesFilter(int choice) {
         if (menuFilter == 1) {
             if (choice == 0) {
                 List<String> names = new ArrayList<>(Games.leagueNames());
-                int now = games.league().isEmpty() ? 0 : names.indexOf(games.league()) + 1;
+                int now = names.indexOf(games.league()) + 1;   // 0, all: none picked, or Formula 1
                 names.add(0, Ui.tr("games|All leagues"));
                 openFilterMenu(2, Ui.tr("games|League"), names.toArray(new String[0]), now, now);
             } else if (choice == 1) {
@@ -4747,6 +4749,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 ids.add(0, "");
                 menuTeams = ids;
                 openFilterMenu(3, Ui.tr("games|Team"), names.toArray(new String[0]), now, now);
+            } else if (choice == 2) {
+                filterGames(Games.F1, "", "");   // no teams there
             } else {
                 filterGames("", "", "");
             }
@@ -4755,7 +4759,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         } else if (choice < menuTeams.size()) {
             String id = menuTeams.get(choice), name = "";
             for (java.util.Map.Entry<String, String> e : games.teams().entrySet()) if (e.getValue().equals(id)) name = e.getKey();
-            filterGames(games.league(), id, name);
+            filterGames(games.league().equals(Games.F1) ? "" : games.league(), id, name);   // a team: back to football
         }
     }
 
