@@ -127,9 +127,7 @@ final class Games {
     /** When ESPN last answered (the time in the panel's corner); 0 before the first time. */
     private volatile long loadedAt;
     private volatile boolean answered;
-    /** The clubs of Série A and B, ESPN id to name, for the filter's list. */
-    private final Map<String, String> names = new HashMap<>();
-    /** The games read, for picking and for the filter's list while a load changes `week`. */
+    /** The games read, for picking while a load changes `week`. */
     private volatile List<Game> all = Collections.emptyList();
 
     private void readFilter() {
@@ -181,19 +179,17 @@ final class Games {
         return out;
     }
 
-    /** The teams that can be picked, name to id, in order: Série A and B clubs and whoever is in the games read. */
-    Map<String, String> teams() {
-        Map<String, String> byId = new HashMap<>();
-        synchronized (names) {
-            byId.putAll(names);
-        }
-        for (Game g : all) {
-            if (g.race) continue;
-            if (g.homeId != null && !g.homeId.isEmpty() && !TO_COME.equals(g.home)) byId.put(g.homeId, g.home);
-            if (g.awayId != null && !g.awayId.isEmpty() && !TO_COME.equals(g.away)) byId.put(g.awayId, g.away);
-        }
-        Map<String, String> out = new java.util.TreeMap<>(java.text.Collator.getInstance(new Locale("pt", "BR")));
-        for (Map.Entry<String, String> e : byId.entrySet()) out.put(e.getValue(), e.getKey());
+    /** The teams that can be picked: the 13 founders of the Clube dos 13, whatever their division, with ESPN's ids. */
+    private static final String[][] TEAMS = {
+        {"Atlético-MG", "7632"}, {"Bahia", "9967"}, {"Botafogo", "6086"}, {"Corinthians", "874"}, {"Cruzeiro", "2022"},
+        {"Flamengo", "819"}, {"Fluminense", "3445"}, {"Grêmio", "6273"}, {"Internacional", "1936"},
+        {"Palmeiras", "2029"}, {"Santos", "2674"}, {"São Paulo", "2026"}, {"Vasco", "3454"},
+    };
+
+    /** Name to ESPN id, in order. */
+    static Map<String, String> teams() {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (String[] t : TEAMS) out.put(t[0], t[1]);
         return out;
     }
 
@@ -215,6 +211,8 @@ final class Games {
             }
             refresh(app, changed);
             changed.run();   // after refresh() started, so the panel knows it's still looking
+            crests();
+            changed.run();
         }, "GamesFilter");
         t.setDaemon(true);
         t.start();
@@ -244,6 +242,8 @@ final class Games {
                 answered = false;
                 boolean newer = load();
                 if (answered) loadedAt = System.currentTimeMillis();
+                changed.run();
+                crests();
                 AppLog.w("games: network answer in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms"
                         + (newer ? ", the panel changed" : ""));
                 keep();
@@ -267,13 +267,7 @@ final class Games {
                 try {
                     JSONArray teams = new JSONObject(fetch(BASE + l + "/teams")).getJSONArray("sports").getJSONObject(0)
                             .getJSONArray("leagues").getJSONObject(0).getJSONArray("teams");
-                    for (int i = 0; i < teams.length(); i++) {
-                        JSONObject team = teams.getJSONObject(i).getJSONObject("team");
-                        got.add(team.optString("id"));
-                        synchronized (names) {
-                            names.put(team.optString("id"), team.optString("shortDisplayName", team.optString("displayName", "?")));
-                        }
-                    }
+                    for (int i = 0; i < teams.length(); i++) got.add(teams.getJSONObject(i).getJSONObject("team").optString("id"));
                 } catch (Exception e) {
                     AppLog.w("games: clubs of " + l + " not read");
                 }
@@ -614,7 +608,7 @@ final class Games {
     }
 
     /** Today's games (on, next, then over), then the next days' to fill MAX; their texts and logos. True if changed. */
-    private synchronized boolean pick(long now) {
+    private synchronized boolean pick(long now) {   // no network in here: the filter would wait for it
         Calendar c = Calendar.getInstance();
         c.set(Calendar.HOUR_OF_DAY, 0);
         c.set(Calendar.MINUTE, 0);
@@ -641,8 +635,8 @@ final class Games {
         StringBuilder key = new StringBuilder();
         for (Game g : list) {
             g.status = status(g, dayStart, hm, weekday);
-            g.homeLogo = logo(g.homeId, g.homeLogoUrl, g.homeFull, g.league);
-            g.awayLogo = logo(g.awayId, g.awayLogoUrl, g.awayFull, g.league);
+            g.homeLogo = logo(g.homeId, g.homeLogoUrl, g.homeFull, g.league, false);
+            g.awayLogo = logo(g.awayId, g.awayLogoUrl, g.awayFull, g.league, false);
             key.append(g.id).append(g.status).append(g.homeScore).append(g.awayScore).append(g.homeLogo != null).append(g.awayLogo != null).append(g.channels);
         }
         StringBuilder was = new StringBuilder();
@@ -654,6 +648,14 @@ final class Games {
         today = !todays.isEmpty();
         shown = Collections.unmodifiableList(list);
         return changed;
+    }
+
+    /** The crests that the games shown still lack, from the network. */
+    private void crests() {
+        for (Game g : shown) {
+            if (g.homeLogo == null) g.homeLogo = logo(g.homeId, g.homeLogoUrl, g.homeFull, g.league, true);
+            if (g.awayLogo == null) g.awayLogo = logo(g.awayId, g.awayLogoUrl, g.awayFull, g.league, true);
+        }
     }
 
     /** By start, then by league (in LEAGUES' order), then by home team: games at the same time keep one order. */
@@ -692,7 +694,7 @@ final class Games {
      * A club's crest at 80 px (ESPN's resizer), kept on disk (crests don't change) and for the process. This fork: when
      * ESPN has none (small clubs of the state leagues), its page's picture on Portuguese Wikipedia (wikiCrest).
      */
-    private Bitmap logo(String id, String url, String fullName, String league) {
+    private Bitmap logo(String id, String url, String fullName, String league, boolean network) {
         if (id == null || TO_COME.equals(fullName)) return null;
         boolean espn = url != null && url.startsWith("https://a.espncdn.com/");
         synchronized (logos) {
@@ -704,6 +706,7 @@ final class Games {
                 none = dir == null ? null : new File(dir, "crest-" + safe + ".nowiki");
         try {
             if (kept != null && kept.length() > 0) b = BitmapFactory.decodeFile(kept.getPath());
+            if (b == null && !network) return null;
             // A game from a list kept by an older version may lack the long name ("Am. Campos" finds nothing): no
             // search, and nothing remembered, until the network gives it.
             if (b == null && !espn && (fullName == null || fullName.isEmpty())) return null;
@@ -800,11 +803,7 @@ final class Games {
                         .put("venue", g.venue).put("start", g.start);
                 list.put(o);
             }
-            JSONObject clubNames;
-            synchronized (names) {
-                clubNames = new JSONObject(names);
-            }
-            JSONObject root = new JSONObject().put("at", weekAt).put("loaded", loadedAt).put("names", clubNames).put("version", KEPT_VERSION).put("leagues", LEAGUES.length).put("games", list);
+            JSONObject root = new JSONObject().put("at", weekAt).put("loaded", loadedAt).put("version", KEPT_VERSION).put("leagues", LEAGUES.length).put("games", list);
             File tmp = new File(dir, KEPT + ".tmp");
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 out.write(root.toString().getBytes(StandardCharsets.UTF_8));
@@ -861,13 +860,6 @@ final class Games {
             week.putAll(got);
             all = new ArrayList<>(got.values());
             loadedAt = root.optLong("loaded");
-            JSONObject clubNames = root.optJSONObject("names");
-            if (clubNames != null) synchronized (names) {
-                for (java.util.Iterator<String> it = clubNames.keys(); it.hasNext(); ) {
-                    String id = it.next();
-                    names.put(id, clubNames.getString(id));
-                }
-            }
             // The month pages are asked again only once it's 3 hours old; at once if it has no game ahead (this fork:
             // it may come from before the next months were looked for).
             weekAt = ahead(got.values(), System.currentTimeMillis()) > 0 && !older ? at : 0;

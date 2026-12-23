@@ -4742,7 +4742,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 names.add(0, Ui.tr("games|All leagues"));
                 openFilterMenu(2, Ui.tr("games|League"), names.toArray(new String[0]), now, now);
             } else if (choice == 1) {
-                java.util.Map<String, String> teams = games.teams();
+                java.util.Map<String, String> teams = Games.teams();
                 List<String> names = new ArrayList<>(teams.keySet()), ids = new ArrayList<>(teams.values());
                 int now = games.team().isEmpty() ? 0 : Math.max(0, ids.indexOf(games.team()) + 1);
                 names.add(0, Ui.tr("games|All teams"));
@@ -4758,7 +4758,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             filterGames(choice == 0 ? "" : Games.leagueNames().get(choice - 1), games.team(), games.teamName());
         } else if (choice < menuTeams.size()) {
             String id = menuTeams.get(choice), name = "";
-            for (java.util.Map.Entry<String, String> e : games.teams().entrySet()) if (e.getValue().equals(id)) name = e.getKey();
+            for (java.util.Map.Entry<String, String> e : Games.teams().entrySet()) if (e.getValue().equals(id)) name = e.getKey();
             filterGames(games.league().equals(Games.F1) ? "" : games.league(), id, name);   // a team: back to football
         }
     }
