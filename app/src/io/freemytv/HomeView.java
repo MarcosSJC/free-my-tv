@@ -227,8 +227,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final int MENU_ROWS = 9;   // this fork: a longer menu (the teams) scrolls
     private int menuFirst;           // the first option in view
     private int menuFilter;          // the games filter's menu: 0 not it, 1 what to filter, 2 the leagues, 3 the teams
-    private int menuChecked = -1;    // the option in use now, with a check mark
-    private List<String> menuTeams = java.util.Collections.emptyList();   // the teams' ids, by option
+    private final Set<Integer> menuChecked = new HashSet<>();   // the options in use now, with a check mark
     private String menuTitle = "", menuSub = "";
     private float menuOptionsTop;
     private Paint menuTitlePaint, menuSubPaint, menuOptionPaint;
@@ -4634,7 +4633,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     if (backDown && !e.isCanceled()) {
                         boolean list = menuFilter > 1;   // from the leagues or the teams, back to the filter's first menu
                         closeMenu(false);
-                        if (list) showGamesFilter();
+                        if (list) showGamesFilter(menuFilter - 2);
                         click.move();
                     }
                     backDown = false;
@@ -4661,11 +4660,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         WatchNext.Item it = menuItem;
         HomeApps.Item app = menuApp;
         int choice = menuIndex;
-        closeMenu(false);
         if (menuFilter != 0) {
-            pickGamesFilter(choice);
+            pickGamesFilter(choice);   // marking keeps the menu open
             return;
         }
+        closeMenu(false);
         if (app != null) {
             pickAppMenu(app, choice);
             return;
@@ -4683,12 +4682,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
     }
 
-    // MARK: - This fork: the games panel's filter (OK on its button): a league, a team, Formula 1, or everything
+    // MARK: - This fork: the games panel's filter (OK on its button): leagues, teams and Formula 1, as many as wanted, or everything
 
     private void plainMenu() {
         menuFilter = 0;
         menuFirst = 0;
-        menuChecked = -1;
+        menuChecked.clear();
     }
 
     /** Scrolls the menu's list until the option in focus is in view. True if it moved. */
@@ -4698,20 +4697,20 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         return menuFirst != was;
     }
 
-    private void openFilterMenu(int which, String title, String[] options, int index, int checked) {
+    private void openFilterMenu(int which, String title, String[] options, int index) {
         if (menuOpen || menuTitlePaint == null) return;
         menuItem = null;
         menuApp = null;
         menuRed = -1;
         menuFilter = which;
         menuTitle = title;
-        menuSub = "";
+        menuSub = which == 1 ? "" : fit(Ui.tr("games|OK marks and unmarks. Back when you're done."), menuSubPaint, (MENU_W - 2 * MENU_PAD) * k);
         menuOptions = options;
         float room = (MENU_W - 2 * MENU_INSET - 28 - 80) * k;
         for (int i = 0; i < options.length; i++) options[i] = fit(options[i], menuOptionPaint, room);
-        menuChecked = checked;
+        checkFilterMenu();
         menuIndex = index;
-        // The option in use in the middle of the list, not at its edge.
+        // The first one in use in the middle of the list, not at its edge.
         menuFirst = Math.max(0, Math.min(Math.max(0, options.length - MENU_ROWS), index - MENU_ROWS / 2));
         layoutMenu();
         menuOpen = true;
@@ -4724,50 +4723,81 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         spoken.focusMoved();
     }
 
-    private void showGamesFilter() {
-        String all = Ui.tr("games|all");
-        boolean f1 = games.league().equals(Games.F1);
+    /** The check marks of the filter's menu that is open, from what is picked now. */
+    private void checkFilterMenu() {
+        menuChecked.clear();
+        Set<String> leagues = games.leagues(), teams = games.teamIds();
+        if (menuFilter == 1) {
+            if (leagues.contains(Games.F1)) menuChecked.add(2);
+            return;
+        }
+        List<String> all = menuFilter == 2 ? Games.leagueNames() : new ArrayList<>(Games.teams().values());
+        for (int i = 0; i < all.size(); i++) if ((menuFilter == 2 ? leagues : teams).contains(all.get(i))) menuChecked.add(i + 1);
+        if (menuChecked.isEmpty()) menuChecked.add(0);   // "All"
+    }
+
+    /** The filter's first menu, the focus on one of its rows. */
+    private void showGamesFilter(int index) {
+        List<String> leagues = new ArrayList<>(), teams = new ArrayList<>();
+        Set<String> onLeagues = games.leagues(), onTeams = games.teamIds();
+        for (String l : Games.leagueNames()) if (onLeagues.contains(l)) leagues.add(l);
+        for (java.util.Map.Entry<String, String> t : Games.teams().entrySet()) if (onTeams.contains(t.getValue())) teams.add(t.getKey());
         openFilterMenu(1, Ui.tr("games|Filter games"), new String[] {
-                Ui.trf("games|League: {name}", "name", games.league().isEmpty() || f1 ? all : games.league()),
-                Ui.trf("games|Team: {name}", "name", games.team().isEmpty() ? all : games.teamName()),
-                Games.F1,
-                Ui.tr("games|Show all games")}, f1 ? 2 : 0, f1 ? 2 : -1);
+                pickedLine("games|League: {name}", leagues), pickedLine("games|Team: {name}", teams),
+                Games.F1, Ui.tr("games|Show all games")}, index);
+    }
+
+    /** "Campeonato (futebol): Carioca, Libertadores", or how many when their names don't fit. */
+    private String pickedLine(String text, List<String> names) {
+        if (names.isEmpty()) return Ui.trf(text, "name", Ui.tr("games|all"));
+        String line = Ui.trf(text, "name", TextUtils.join(", ", names));
+        if (names.size() == 1 || menuOptionPaint.measureText(line) <= (MENU_W - 2 * MENU_INSET - 28 - 80) * k) return line;
+        return Ui.trf(text, "name", Ui.trf("games|{n} picked", "n", names.size()));
     }
 
     private void pickGamesFilter(int choice) {
-        if (menuFilter == 1) {
-            if (choice == 0) {
-                List<String> names = new ArrayList<>(Games.leagueNames());
-                int now = names.indexOf(games.league()) + 1;   // 0, all: none picked, or Formula 1
-                names.add(0, Ui.tr("games|All leagues"));
-                openFilterMenu(2, Ui.tr("games|League"), names.toArray(new String[0]), now, now);
-            } else if (choice == 1) {
-                java.util.Map<String, String> teams = Games.teams();
-                List<String> names = new ArrayList<>(teams.keySet()), ids = new ArrayList<>(teams.values());
-                int now = games.team().isEmpty() ? 0 : Math.max(0, ids.indexOf(games.team()) + 1);
-                names.add(0, Ui.tr("games|All teams"));
-                ids.add(0, "");
-                menuTeams = ids;
-                openFilterMenu(3, Ui.tr("games|Team"), names.toArray(new String[0]), now, now);
-            } else if (choice == 2) {
-                filterGames(Games.F1, "", "");   // no teams there
-            } else {
-                filterGames("", "", "");
-            }
-        } else if (menuFilter == 2) {
-            filterGames(choice == 0 ? "" : Games.leagueNames().get(choice - 1), games.team(), games.teamName());
-        } else if (choice < menuTeams.size()) {
-            String id = menuTeams.get(choice), name = "";
-            for (java.util.Map.Entry<String, String> e : Games.teams().entrySet()) if (e.getValue().equals(id)) name = e.getKey();
-            filterGames(games.league().equals(Games.F1) ? "" : games.league(), id, name);   // a team: back to football
+        Set<String> leagues = games.leagues(), teams = games.teamIds();
+        if (menuFilter == 1 && choice < 2) {   // to the list of leagues or teams, on the first one picked
+            boolean league = choice == 0;
+            List<String> names = new ArrayList<>(league ? Games.leagueNames() : Games.teams().keySet());
+            List<String> ids = league ? names : new ArrayList<>(Games.teams().values());
+            int first = 0;
+            for (int i = ids.size() - 1; i >= 0; i--) if ((league ? leagues : teams).contains(ids.get(i))) first = i + 1;
+            List<String> rows = new ArrayList<>(names);
+            rows.add(0, Ui.tr(league ? "games|All leagues" : "games|All teams"));
+            closeMenu(false);
+            openFilterMenu(league ? 2 : 3, Ui.tr(league ? "games|League" : "games|Team"), rows.toArray(new String[0]), first);
+            return;
         }
+        if (menuFilter == 1 && choice == 3) {   // everything
+            closeMenu(false);
+            filterGames(new HashSet<>(), new HashSet<>());
+            return;
+        }
+        if (menuFilter == 1) {
+            toggle(leagues, Games.F1);
+        } else if (menuFilter == 2) {
+            if (choice == 0) leagues.retainAll(java.util.Collections.singleton(Games.F1));   // all of football's
+            else toggle(leagues, Games.leagueNames().get(choice - 1));
+        } else {
+            if (choice == 0) teams.clear();
+            else toggle(teams, new ArrayList<>(Games.teams().values()).get(choice - 1));
+        }
+        filterGames(leagues, teams);
+        checkFilterMenu();
+        menuLayer.invalidate();
+        wake();
     }
 
-    private void filterGames(String league, String team, String name) {
+    private static void toggle(Set<String> set, String value) {
+        if (!set.remove(value)) set.add(value);
+    }
+
+    private void filterGames(Set<String> leagues, Set<String> teams) {
         click.open();
         gScroll = 0;
         gLoading = true;
-        games.filter(getContext(), league, team, name, () -> post(HomeView.this::gamesChanged));
+        games.filter(getContext(), leagues, teams, () -> post(HomeView.this::gamesChanged));
         gamesChanged();
     }
 
@@ -4980,7 +5010,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             int base = i == menuRed ? tone(0xFFD70015, 0xFFFF6961) : ink;   // the destructive one: red
             menuOptionPaint.setColor(Ui.alpha(blend(base, onPill, f), a));
             c.drawText(menuOptions[i], tmp.left + 28 * k, tmp.centerY() + Ui.halfCap(menuOptionPaint), menuOptionPaint);
-            if (i == menuChecked) {
+            if (menuChecked.contains(i)) {
                 Symbols.draw(getContext(), c, "check", tmp.right - 44 * k, tmp.centerY(), 32 * k, menuOptionPaint.getColor());
             }
         }
@@ -5526,7 +5556,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** OK on one of the panel's buttons. */
     private void pressGames() {
         if (gFocus == G_FILTER) {
-            showGamesFilter();
+            showGamesFilter(0);
             return;
         }
         click.open();
@@ -5538,10 +5568,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** The arrows inside the panel: its two buttons, then the list. True if the focus stayed in it. */
     private boolean moveGames(int dx, int dy) {
         if (gFocus == G_LIST) {
-            if (dx != 0) return dx > 0;
-            if (scrollGames(dy)) return true;
-            if (dy > 0) return false;
-            gFocus = G_FILTER;
+            if (dx != 0) {   // from any row: left to the filter, right to the refresh button
+                gFocus = dx < 0 ? G_FILTER : G_REFRESH;
+            } else {
+                if (scrollGames(dy)) return true;
+                if (dy > 0) return false;
+                gFocus = G_FILTER;
+            }
         } else if (dx != 0) {
             int next = gFocus + dx;
             if (next > G_REFRESH) return true;

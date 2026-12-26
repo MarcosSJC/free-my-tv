@@ -396,6 +396,8 @@
  "games|Team": "Time",
  "games|Looking for games…": "Buscando os eventos…",
  "games|No games found for this filter.": "Nenhum evento encontrado para esse filtro.",
+ "games|OK marks and unmarks. Back when you're done.": "OK marca e desmarca. Voltar quando terminar.",
+ "games|{n} picked": "{n} escolhidos",
  "games|Canceled": "Cancelado",
  "games|Full time": "Encerrado",
  "games|Half time": "Intervalo",

@@ -396,6 +396,8 @@
  "games|Team": "Team",
  "games|Looking for games…": "Looking for events…",
  "games|No games found for this filter.": "No events found for this filter.",
+ "games|OK marks and unmarks. Back when you're done.": "OK marks and unmarks. Back when you're done.",
+ "games|{n} picked": "{n} picked",
  "games|Canceled": "Canceled",
  "games|Full time": "Full time",
  "games|Half time": "Half time",

@@ -339,11 +339,16 @@ final class Prefs {
 
     static void setAppsHidden(Set<String> pkgs) { put("appsHidden", android.text.TextUtils.join("\n", pkgs)); }
 
-    /** This fork: the games panel's filter: "League" (its name), "Team" (ESPN's id) and "TeamName"; "" for all. */
-    static String gamesFilter(String what) { return sp().getString("games" + what, ""); }
+    /** This fork: the games panel's filter, one per line: "League" (their names) and "Team" (ESPN's ids); none for all. */
+    static Set<String> gamesFilter(String what) {
+        Set<String> out = new java.util.LinkedHashSet<>();
+        for (String v : sp().getString("games" + what, "").split("\n")) if (!v.isEmpty()) out.add(v);
+        return out;
+    }
 
-    static void setGamesFilter(String league, String team, String teamName) {   // quietly: the apps don't change with it
-        sp().edit().putString("gamesLeague", league).putString("gamesTeam", team).putString("gamesTeamName", teamName).apply();
+    static void setGamesFilter(Set<String> leagues, Set<String> teams) {   // quietly: the apps don't change with it
+        sp().edit().putString("gamesLeague", android.text.TextUtils.join("\n", leagues))
+                .putString("gamesTeam", android.text.TextUtils.join("\n", teams)).remove("gamesTeamName").apply();
     }
 
     /** Single items hidden from Continue Watching (holding OK on a card), as WatchNext.hideKey. */

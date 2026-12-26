@@ -116,9 +116,10 @@ final class Games {
         return n;
     }
 
-    // MARK: - The filter (this fork): one league and/or one team, kept in Prefs
+    // MARK: - The filter (this fork): any leagues, any teams and Formula 1, kept in Prefs
 
-    private volatile String onlyLeague = "", onlyTeam = "", teamName = "";
+    /** The leagues picked (F1 among them when it is) and the teams' ESPN ids; none: all. Never changed, only replaced. */
+    private volatile Set<String> onlyLeagues = Collections.emptySet(), onlyTeams = Collections.emptySet();
     private boolean filterRead;
     /** The new filter leaves few games: the next load reads the months ahead again, whatever their age. */
     private volatile boolean farther;
@@ -133,32 +134,35 @@ final class Games {
     private void readFilter() {
         if (filterRead) return;
         filterRead = true;
-        onlyLeague = Prefs.gamesFilter("League");
-        onlyTeam = Prefs.gamesFilter("Team");
-        teamName = Prefs.gamesFilter("TeamName");
+        onlyLeagues = Prefs.gamesFilter("League");
+        onlyTeams = Prefs.gamesFilter("Team");
     }
 
+    /**
+     * Football by its leagues and its teams (both, when both are picked); Formula 1 beside it when it is picked, alone
+     * when nothing of football is.
+     */
     private boolean wanted(Game g) {
-        return (onlyLeague.isEmpty() || onlyLeague.equals(g.league))
-                && (onlyTeam.isEmpty() || !g.race && (onlyTeam.equals(g.homeId) || onlyTeam.equals(g.awayId)));
+        Set<String> leagues = onlyLeagues, teams = onlyTeams;
+        if (leagues.isEmpty() && teams.isEmpty()) return true;
+        boolean f1 = leagues.contains(F1);
+        if (g.race) return f1;
+        if (teams.isEmpty() && f1 && leagues.size() == 1) return false;
+        return (leagues.size() == (f1 ? 1 : 0) || leagues.contains(g.league))
+                && (teams.isEmpty() || teams.contains(g.homeId) || teams.contains(g.awayId));
     }
 
     boolean filtered() {
-        return !onlyLeague.isEmpty() || !onlyTeam.isEmpty();
+        return !onlyLeagues.isEmpty() || !onlyTeams.isEmpty();
     }
 
-    /** The league picked, or "". */
-    String league() {
-        return onlyLeague;
+    /** What is picked: leagues' names (and F1), teams' ids. Copies, in the order picked. */
+    Set<String> leagues() {
+        return new java.util.LinkedHashSet<>(onlyLeagues);
     }
 
-    /** The team picked: its ESPN id and its name, or "". */
-    String team() {
-        return onlyTeam;
-    }
-
-    String teamName() {
-        return teamName;
+    Set<String> teamIds() {
+        return new java.util.LinkedHashSet<>(onlyTeams);
     }
 
     long loadedAt() {
@@ -194,12 +198,11 @@ final class Games {
     }
 
     /** Keeps the new filter, picks again from the games already read, then asks the network (further if few are left). */
-    void filter(Context context, String league, String team, String name, Runnable changed) {
+    void filter(Context context, Set<String> leagues, Set<String> teams, Runnable changed) {
         filterRead = true;
-        onlyLeague = league;
-        onlyTeam = team;
-        teamName = name;
-        Prefs.setGamesFilter(league, team, name);
+        onlyLeagues = new java.util.LinkedHashSet<>(leagues);
+        onlyTeams = new java.util.LinkedHashSet<>(teams);
+        Prefs.setGamesFilter(leagues, teams);
         final Context app = context.getApplicationContext();
         Thread t = new Thread(() -> {
             try {
