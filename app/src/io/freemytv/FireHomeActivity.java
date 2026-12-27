@@ -10,4 +10,14 @@ public class FireHomeActivity extends HomeActivity {
         super.onCreate(state);
         FireHomeWatch.start(this, false);
     }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (android.os.Build.VERSION.SDK_INT < 26) overridePendingTransition(0, 0);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) FireHomeWatch.shown(this);
+    }
 }

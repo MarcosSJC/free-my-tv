@@ -87,7 +87,12 @@ final class FireHome {
         lastHome = now;
         amazonKept = twice;
         if (twice) {
+            FireHomeWatch.uncover();
             AppLog.w("fire home: Amazon's kept (Home twice)");
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT < 26) {   // at once: a second press brings Amazon's back by itself
+            cover(s);
             return;
         }
         MAIN.postDelayed(() -> {
@@ -144,6 +149,7 @@ final class FireHome {
             android.app.ActivityManager.RecentTaskInfo i = t.getTaskInfo();
             if (i.id == -1 || i.baseActivity == null
                     || !FireHomeActivity.class.getName().equals(i.baseActivity.getClassName())) continue;
+            FireHomeWatch.curtain(s);
             t.moveToFront();
             AppLog.w("fire home: ours brought over Amazon's");
             return true;
