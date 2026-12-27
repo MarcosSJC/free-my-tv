@@ -88,6 +88,9 @@ final class Ui {
 
     /** Inter at an optical size (14 = text, 32 = display) and weight; the system font if the file is missing. */
     private static Typeface font(AssetManager a, int opticalSize, int weight) {
+        if (Build.VERSION.SDK_INT < 26) {   // no variable fonts: the system font's own weights
+            return Typeface.create(weight <= 300 ? "sans-serif-light" : weight >= 500 ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL);
+        }
         if (has(a, FONT)) {
             try {
                 Typeface t = new Typeface.Builder(a, FONT)
@@ -109,6 +112,16 @@ final class Ui {
     }
 
     private static final String FONT = "fonts/InterVariable.ttf";
+
+    /** A small file whole, as text (java.nio.file.Files is Android 8+). */
+    static String read(java.io.File f) throws java.io.IOException {
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
 
     // MARK: - Text in the viewer's language
 

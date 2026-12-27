@@ -5,4 +5,9 @@ package io.freemytv;
  * its manifest entry omits {@code resumeWhilePausing}: on Fire OS that attribute on a non-HOME activity leaves window
  * focus on the pausing launcher and drops remote key events.
  */
-public class FireHomeActivity extends HomeActivity {}
+public class FireHomeActivity extends HomeActivity {
+    @Override protected void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        FireHomeWatch.start(this, false);
+    }
+}

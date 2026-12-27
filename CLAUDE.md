@@ -299,7 +299,8 @@ entries; its system pieces are in `PROTECTED`. USB debugging opens ADB on 5555 t
 
 ## The code
 
-- Java 8 language level, minSdk 26 (Android 8), targetSdk 33. No Gradle, no libraries: only the Android SDK.
+- Java 8 language level, minSdk 25 (Android 7.1, this fork: Fire OS 6), targetSdk 33. No Gradle, no libraries: only the Android SDK.
+  Android 7.1 has no variable fonts (system font), auto-sized text, screen copy (dark veil) or Watch Next lists.
   Android 9 and older have no RenderNode (`Recording` wraps it, with a Picture there) and no `cmd role`. On Android 8 to 11,
   and on Android 12 and 12L under 3 GB of RAM (`Ui.LEGACY`), the home screen skips the GPU layers, draws blurred
   shadows from cached bitmaps (`Shadows`) and rounds images with a shader instead of clipPath: their GPUs (a Mi Box

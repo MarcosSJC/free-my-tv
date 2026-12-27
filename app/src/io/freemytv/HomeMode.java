@@ -288,7 +288,7 @@ final class HomeMode {
         // the connection's read timeout from running out on a slow TV. A dump that doesn't name the package counts as
         // "couldn't check": after a hang Android turns every dumpsys off ("Service dumps disabled due to hung system
         // process.", #246), and an empty answer must not read as "nothing needed".
-        String out = adb.shell("for p in " + String.join(" ", sorted(pkgs)) + "; do d=\"$(dumpsys package $p)\"; "
+        String out = adb.shell("for p in " + android.text.TextUtils.join(" ", sorted(pkgs)) + "; do d=\"$(dumpsys package $p)\"; "
                 + "if ! printf '%s\\n' \"$d\" | grep -q -F \"Package [$p]\"; then echo \"unknown $p\"; "
                 + "elif printf '%s\\n' \"$d\" | sed -n -r '/requested permissions:/,/(install|runtime) permissions:|User [0-9]+:/p'"
                 + " | grep -q TV_INPUT_HARDWARE || printf '%s\\n' \"$d\" | grep -q -E 'TV_INPUT_BUTTON|CONNECT_INPUT|AddAccessory';"
@@ -296,7 +296,7 @@ final class HomeMode {
         if (!out.contains("checked") || out.contains("unknown ")) return null;
         Matcher m = Pattern.compile("keep ([\\w.]+)").matcher(out);
         while (m.find()) keep.add(m.group(1));
-        if (!keep.isEmpty()) AppLog.w("kept on, the TV's inputs or remote need them: " + String.join(", ", sorted(keep)));
+        if (!keep.isEmpty()) AppLog.w("kept on, the TV's inputs or remote need them: " + android.text.TextUtils.join(", ", sorted(keep)));
         return keep;
     }
 
@@ -476,7 +476,7 @@ final class HomeMode {
             list.add(REMOTE_SERVICE);
         }
         adb.shell(list.isEmpty() ? "settings delete secure enabled_accessibility_services"
-                : "settings put secure enabled_accessibility_services '" + String.join(":", list) + "'");
+                : "settings put secure enabled_accessibility_services '" + android.text.TextUtils.join(":", list) + "'");
         if (on) adb.shell("settings put secure accessibility_enabled 1");
         else if (list.isEmpty() && state(c).optBoolean("accessibilityWasOff")) adb.shell("settings put secure accessibility_enabled 0");
         AppLog.w("remote buttons service " + (on ? "on" : "off"));
@@ -589,7 +589,7 @@ final class HomeMode {
                 owners = new HashSet<>();
             }
             // By name, for adb logcat: the message only says whether it was the setup app or the home screen (#411).
-            if (!owners.isEmpty()) AppLog.w("Wi-Fi networks saved by " + String.join(", ", sorted(owners)));
+            if (!owners.isEmpty()) AppLog.w("Wi-Fi networks saved by " + android.text.TextUtils.join(", ", sorted(owners)));
             boolean setupHome = setupIsHome(adb);
             if (setupHome && owners.contains(GOOGLE_SETUP)) {
                 throw new IOException(Ui.tr("the TV's first setup saved the Wi-Fi, and turning it off would erase those networks. "
@@ -758,7 +758,7 @@ final class HomeMode {
             } else {
                 List<String> problems = new ArrayList<>(failed);
                 if (!homeOk) problems.add(Ui.tr("the original home screen"));
-                notice(c, Ui.trf("Original mode, but I couldn't turn back on: {list}.", "list", String.join(", ", problems)));
+                notice(c, Ui.trf("Original mode, but I couldn't turn back on: {list}.", "list", android.text.TextUtils.join(", ", problems)));
             }
             busy(c, Ui.tr("Measuring the original home screen…"));
             measure(c, adb, ORIGINAL, false);
@@ -998,7 +998,7 @@ final class HomeMode {
                         }
                     }
                 }
-                if (!back.isEmpty()) notice(app, Ui.trf("Turned back on {list}: the TV's inputs or remote need it.", "list", String.join(", ", back)));
+                if (!back.isEmpty()) notice(app, Ui.trf("Turned back on {list}: the TV's inputs or remote need it.", "list", android.text.TextUtils.join(", ", back)));
                 // JmLauncher: the HTC home screen goes off only while the Home button opens ours.
                 boolean jmOurs = true;
                 if (hasJm(adb)) {
@@ -1062,8 +1062,8 @@ final class HomeMode {
                 return;
             }
             if (!fixed.isEmpty()) {
-                notice(app, updated ? Ui.trf("The TV update turned back on {list}.", "list", String.join(", ", fixed))
-                        : Ui.trf("Turned off what was missing: {list}.", "list", String.join(", ", fixed)));
+                notice(app, updated ? Ui.trf("The TV update turned back on {list}.", "list", android.text.TextUtils.join(", ", fixed))
+                        : Ui.trf("Turned off what was missing: {list}.", "list", android.text.TextUtils.join(", ", fixed)));
             } else if (updated) {
                 notice(app, Ui.tr("The TV was updated; Free My TV is still on."));
             }
@@ -1555,7 +1555,7 @@ final class HomeMode {
         for (String pkg : sorted(disabled)) if (pkg.matches("[\\w.]+")) list.add(pkg);
         try {
             adb.shell(list.isEmpty() ? "settings delete global " + RECORD
-                    : "settings put global " + RECORD + " " + String.join(",", list));
+                    : "settings put global " + RECORD + " " + android.text.TextUtils.join(",", list));
         } catch (IOException e) {
             AppLog.w("could not save the record of what we turned off: " + e.getMessage());
         }

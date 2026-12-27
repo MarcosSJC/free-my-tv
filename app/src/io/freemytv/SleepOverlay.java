@@ -63,7 +63,8 @@ public class SleepOverlay extends Service {
                 .putExtra("language", Prefs.language());
         boolean wanted = Prefs.sleepShown() && SleepTimer.minutesLeft(c) > 0;
         if (wanted && Settings.canDrawOverlays(c)) {
-            c.startForegroundService(i);
+            if (android.os.Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+            else c.startService(i);
         } else {
             c.stopService(i);
             if (wanted && Capabilities.overlay(c)) allow(c.getApplicationContext());
@@ -115,8 +116,9 @@ public class SleepOverlay extends Service {
         super.onCreate();
         // In the foreground first: a quick stop right after the start must not find it still in the background.
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("sleep", Ui.tr("Sleep Timer"), NotificationManager.IMPORTANCE_MIN));
-        startForeground(1, new Notification.Builder(this, "sleep").setSmallIcon(R.drawable.icon)
+        boolean channels = android.os.Build.VERSION.SDK_INT >= 26;
+        if (channels) nm.createNotificationChannel(new NotificationChannel("sleep", Ui.tr("Sleep Timer"), NotificationManager.IMPORTANCE_MIN));
+        startForeground(1, (channels ? new Notification.Builder(this, "sleep") : new Notification.Builder(this)).setSmallIcon(R.drawable.icon)
                 .setContentTitle(Ui.tr("Sleep Timer")).build());
         Ui.init(this);   // its own process: the app's font isn't loaded here yet
         SleepTimer.listen(this);
@@ -133,7 +135,8 @@ public class SleepOverlay extends Service {
         view.setCompoundDrawables(moon, null, null, null);
         view.setCompoundDrawablePadding(Math.round(12 * k));
         layout = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.WRAP_CONTENT, android.os.Build.VERSION.SDK_INT >= 26
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 PixelFormat.TRANSLUCENT);
         margin = Math.round(48 * k);

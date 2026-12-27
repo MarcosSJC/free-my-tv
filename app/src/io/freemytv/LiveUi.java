@@ -51,7 +51,7 @@ final class LiveUi {
         TextView t = text(c, maxSp, INK, true);
         t.setMaxLines(lines);
         t.setLineSpacing(0, 1.05f);
-        t.setAutoSizeTextTypeUniformWithConfiguration(Math.round(minSp), Math.round(maxSp), 1, TypedValue.COMPLEX_UNIT_SP);
+        if (android.os.Build.VERSION.SDK_INT >= 26) t.setAutoSizeTextTypeUniformWithConfiguration(Math.round(minSp), Math.round(maxSp), 1, TypedValue.COMPLEX_UNIT_SP);
         return t;
     }
 
@@ -71,6 +71,16 @@ final class LiveUi {
                     sp -= 0.5f;
                 }
             }
+        }
+        if (!(android.os.Build.VERSION.SDK_INT >= 26)) {   // no auto-size: down until its lines fit
+            android.text.TextPaint p = new android.text.TextPaint(t.getPaint());
+            for (; width > 0 && sp > minSp; sp -= 0.5f) {
+                p.setTextSize(sp * t.getResources().getDisplayMetrics().scaledDensity);
+                if (android.text.StaticLayout.Builder.obtain(text, 0, text.length(), p, width).build().getLineCount() <= t.getMaxLines()) break;
+            }
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(sp, minSp));
+            t.setText(text);
+            return;
         }
         int min = Math.round(minSp), max = (int) Math.floor(sp);
         if (max > min) {

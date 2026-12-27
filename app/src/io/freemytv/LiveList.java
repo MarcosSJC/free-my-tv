@@ -340,7 +340,7 @@ final class LiveList {
 
     private static String read(File f) {
         try {
-            return new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+            return Ui.read(f).trim();
         } catch (IOException e) {
             return "";
         }

@@ -11,7 +11,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -30,7 +29,7 @@ final class LiveStore {
     static String url(Context c) {
         try {
             File f = new File(c.getFilesDir(), FILE);
-            return f.exists() ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim() : "";
+            return f.exists() ? Ui.read(f).trim() : "";
         } catch (IOException e) {
             return "";
         }

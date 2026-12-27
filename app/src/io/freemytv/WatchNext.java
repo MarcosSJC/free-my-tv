@@ -71,7 +71,8 @@ final class WatchNext {
     }
 
     static boolean allowed(Context c) {
-        return c.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
+        return android.os.Build.VERSION.SDK_INT >= 26   // these lists came with Android 8
+                && c.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
     }
 
     /** Everything to show, newest first (off the main thread: these are content provider queries). */

@@ -1,6 +1,7 @@
 package io.freemytv;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
@@ -36,22 +37,23 @@ final class FireHome {
     private static Thread reader;
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
 
+    static boolean logs(Context c) {
+        return c.checkSelfPermission(android.Manifest.permission.READ_LOGS) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
     /** Watches the system log for Home, if allowed to read it. */
-    static void start(AccessibilityService s) {
-        if (!AMAZON || reader != null || s.checkSelfPermission(android.Manifest.permission.READ_LOGS)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+    static void start(Context s) {
+        if (!AMAZON || reader != null || !logs(s)) return;
         reader = new Thread(() -> {
             while (true) {
                 Process p = null;
                 try {
-                    p = new ProcessBuilder("logcat", "-T", "1", "-v", "brief", "-s", "ActivityTaskManager:I")
+                    p = new ProcessBuilder("logcat", "-T", "1", "-v", "brief", "-s",
+                            android.os.Build.VERSION.SDK_INT >= 29 ? "ActivityTaskManager:I" : "ActivityManager:I")
                             .redirectErrorStream(true).start();
                     java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
                     for (String line; (line = in.readLine()) != null; ) {
-                        if (line.contains("START u0") && line.contains("android.intent.category.HOME")
-                                && line.contains(LAUNCHER + "/") && line.trim().endsWith("from uid 0")) {
-                            MAIN.post(() -> onHome(s));
-                        }
+                        if (pressed(line)) MAIN.post(() -> onHome(s));
                     }
                 } catch (Exception e) {
                     AppLog.w("fire home: log not read (" + e.getClass().getSimpleName() + ")");
@@ -69,8 +71,17 @@ final class FireHome {
         reader.start();
     }
 
+    /**
+     * A log line of Home pressed: Amazon's home started "from uid 0"; on Fire OS 6 (Android 7.1) by the system (1000),
+     * with the flags the button's start has (new task, reset if needed), not those of apps going back to it.
+     */
+    private static boolean pressed(String line) {
+        if (!line.contains("START u0") || !line.contains("android.intent.category.HOME") || !line.contains(LAUNCHER + "/")) return false;
+        return line.trim().endsWith("from uid 0") || line.contains("flg=0x10200000 ") && line.contains("from uid 1000 on display 0");
+    }
+
     /** Home pressed, wherever. Twice in a row keeps Amazon's (the second press brings it); else ours over it. */
-    private static void onHome(AccessibilityService s) {
+    private static void onHome(Context s) {
         long now = SystemClock.elapsedRealtime();
         boolean twice = now - lastHome < DOUBLE_MS;
         lastHome = now;
@@ -127,10 +138,25 @@ final class FireHome {
         windowCover = null;
     }
 
-    private static void cover(AccessibilityService s) {
+    /** Android 7.1: our home screen's task brought to the front, if it has one (FireHomeWatch says why). */
+    private static boolean forward(Context s) {
+        for (android.app.ActivityManager.AppTask t : s.getSystemService(android.app.ActivityManager.class).getAppTasks()) {
+            android.app.ActivityManager.RecentTaskInfo i = t.getTaskInfo();
+            if (i.id == -1 || i.baseActivity == null
+                    || !FireHomeActivity.class.getName().equals(i.baseActivity.getClassName())) continue;
+            t.moveToFront();
+            AppLog.w("fire home: ours brought over Amazon's");
+            return true;
+        }
+        return false;
+    }
+
+    static void cover(Context s) {
         try {
-            s.startActivity(new Intent(s, FireHomeActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            if (android.os.Build.VERSION.SDK_INT < 26 && forward(s)) return;
+            Intent i = new Intent(s, FireHomeActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            s.startActivity(i);
             AppLog.w("fire home: ours over Amazon's");
         } catch (RuntimeException ex) {
             AppLog.w("fire home: not opened (" + ex.getClass().getSimpleName() + ")");

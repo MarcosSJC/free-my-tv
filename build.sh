@@ -167,7 +167,7 @@ mkdir -p out/res/xml
 "$BT/aapt2" compile --dir out/res -o out/res-gen.zip
 # Fonts uncompressed: Android reads them straight from the APK.
 "$BT/aapt2" link -o out/base.apk -I "$AJ" --manifest app/AndroidManifest.xml --java out/gen out/res.zip out/res-gen.zip \
-  --min-sdk-version 26 --target-sdk-version 33 -A app/assets -0 ttf
+  --min-sdk-version 25 --target-sdk-version 33 -A app/assets -0 ttf
 # Windows aapt2 packs assets with backslash separators ("assets/symbols\x.png") and Android
 # cannot find them: the home screen loses its icons and fonts. Rename the zip entries to "/".
 case "$(uname -s 2>/dev/null)" in
@@ -227,7 +227,7 @@ ls libs/media3-exoplayer.jar >/dev/null 2>&1 || ./tools/fetch-libs.sh
 LIBS="$(ls libs/*.jar | tr '\n' "$CPSEP")"
 "$JAVAC" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ$CPSEP$BT/core-lambda-stubs.jar" -classpath "$AJ$CPSEP$LIBS" \
   -encoding UTF-8 -d out/classes $(find app/src out/gen -name '*.java')
-d8 --release --min-api 26 --lib "$AJ" --output out $(find out/classes -name '*.class') libs/*.jar
+d8 --release --min-api 25 --lib "$AJ" --output out $(find out/classes -name '*.class') libs/*.jar
 DEX="$(cd out && ls classes*.dex)"   # more than one with the libraries (64K methods each)
 if command -v zip >/dev/null; then (cd out && zip -qj base.apk $DEX)
 else "${JAVA_HOME:+$JAVA_HOME/bin/}jar" -u -M -f out/base.apk $(for d in $DEX; do printf -- '-C out %s ' "$d"; done); fi # Git Bash has no zip

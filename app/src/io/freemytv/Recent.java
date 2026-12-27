@@ -6,7 +6,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -101,7 +100,7 @@ final class Recent {
         List<String> read = new ArrayList<>();
         if (m != 0) {
             try {
-                String s = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+                String s = Ui.read(f);
                 for (String line : s.split("\n")) if (!line.isEmpty() && !read.contains(line)) read.add(line);
             } catch (IOException | RuntimeException e) {
                 // unreadable: start again
