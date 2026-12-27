@@ -8,7 +8,7 @@ package io.freemytv;
 public class FireHomeActivity extends HomeActivity {
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
-        FireHomeWatch.start(this, false);
+        FireHomeWatch.start(this, null);
     }
 
     @Override protected void onResume() {

@@ -3,4 +3,6 @@
 <resources>
     <bool name="dream_in_home">true</bool>
     <bool name="dream_alone">false</bool>
+    <!-- FireHomeBoot: Fire OS 6 (Android 7.1) only -->
+    <bool name="fire_home_boot">true</bool>
 </resources>

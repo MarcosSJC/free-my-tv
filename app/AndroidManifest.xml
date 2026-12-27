@@ -279,7 +279,21 @@
         <service
             android:name=".FireHomeWatch"
             android:process=":keys"
+            android:directBootAware="true"
             android:exported="false" />
+        <!-- Its start with the TV: the early notice, and the usual one near the front of its line of some 80 apps, which
+             a Fire TV takes over a minute to go through. Off from Android 8. -->
+        <receiver
+            android:name=".FireHomeBoot"
+            android:process=":keys"
+            android:directBootAware="true"
+            android:enabled="@bool/fire_home_boot"
+            android:exported="false">
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <!-- tools/photos.py writes photos here where adb can't reach the app's external folder (Android 11, Fire OS 8);
              only adb's shell may write (PhotoInbox checks). -->

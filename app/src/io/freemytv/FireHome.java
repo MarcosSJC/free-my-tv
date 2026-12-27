@@ -27,7 +27,7 @@ final class FireHome {
     /** Up to Android 9 (Fire OS 6 and 7) a start is held for 5 s after Home, but not a task brought to the front. */
     static final boolean BY_TASK = android.os.Build.VERSION.SDK_INT < 29;
 
-    private static final String LAUNCHER = "com.amazon.tv.launcher";
+    static final String LAUNCHER = "com.amazon.tv.launcher";
     /** Amazon's home coming up twice this close: Home pressed twice. */
     private static final long DOUBLE_MS = 800;
     /** Windows that come and go over Amazon's home screen without leaving it (keyboard, panels, the system). */
@@ -47,6 +47,8 @@ final class FireHome {
     /** Watches the system log for Home, if allowed to read it. */
     static void start(Context s) {
         if (!AMAZON || reader != null || !logs(s)) return;
+        // Fire OS 7, the TV just started: Amazon's home may have come up before the key service, which then sees no window.
+        if (s instanceof AccessibilityService && BY_TASK && SystemClock.elapsedRealtime() < 180_000) FireHomeWatch.awaitAmazon(s);
         reader = new Thread(() -> {
             while (true) {
                 Process p = null;
