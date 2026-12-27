@@ -24,6 +24,9 @@ final class FireHome {
     static final boolean AMAZON = "Amazon".equalsIgnoreCase(android.os.Build.MANUFACTURER)
             || "Amazon".equalsIgnoreCase(android.os.Build.BRAND);
 
+    /** Up to Android 9 (Fire OS 6 and 7) a start is held for 5 s after Home, but not a task brought to the front. */
+    static final boolean BY_TASK = android.os.Build.VERSION.SDK_INT < 29;
+
     private static final String LAUNCHER = "com.amazon.tv.launcher";
     /** Amazon's home coming up twice this close: Home pressed twice. */
     private static final long DOUBLE_MS = 800;
@@ -72,12 +75,15 @@ final class FireHome {
     }
 
     /**
-     * A log line of Home pressed: Amazon's home started "from uid 0"; on Fire OS 6 (Android 7.1) by the system (1000),
-     * with the flags the button's start has (new task, reset if needed), not those of apps going back to it.
+     * A log line of Home pressed: Amazon's home started "from uid 0"; on Fire OS 6 and 7 (Android 7.1 and 9) by the
+     * system (1000), with the flags the button's start has (new task, reset if needed), not those of apps going back
+     * to it. Fire OS 6 ends the line with "on display 0", Fire OS 7 with the uid.
      */
     private static boolean pressed(String line) {
         if (!line.contains("START u0") || !line.contains("android.intent.category.HOME") || !line.contains(LAUNCHER + "/")) return false;
-        return line.trim().endsWith("from uid 0") || line.contains("flg=0x10200000 ") && line.contains("from uid 1000 on display 0");
+        String l = line.trim();
+        return l.endsWith("from uid 0") || l.contains("flg=0x10200000 ")
+                && (l.endsWith("from uid 1000") || l.contains("from uid 1000 on display 0"));
     }
 
     /** Home pressed, wherever. Twice in a row keeps Amazon's (the second press brings it); else ours over it. */
@@ -91,7 +97,7 @@ final class FireHome {
             AppLog.w("fire home: Amazon's kept (Home twice)");
             return;
         }
-        if (android.os.Build.VERSION.SDK_INT < 26) {   // at once: a second press brings Amazon's back by itself
+        if (BY_TASK) {   // at once: a second press brings Amazon's back by itself
             cover(s);
             return;
         }
@@ -143,7 +149,7 @@ final class FireHome {
         windowCover = null;
     }
 
-    /** Android 7.1: our home screen's task brought to the front, if it has one (FireHomeWatch says why). */
+    /** Up to Android 9: our home screen's task brought to the front, if it has one (FireHomeWatch says why). */
     private static boolean forward(Context s) {
         for (android.app.ActivityManager.AppTask t : s.getSystemService(android.app.ActivityManager.class).getAppTasks()) {
             android.app.ActivityManager.RecentTaskInfo i = t.getTaskInfo();
@@ -159,7 +165,7 @@ final class FireHome {
 
     static void cover(Context s) {
         try {
-            if (android.os.Build.VERSION.SDK_INT < 26 && forward(s)) return;
+            if (BY_TASK && forward(s)) return;
             Intent i = new Intent(s, FireHomeActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
             s.startActivity(i);

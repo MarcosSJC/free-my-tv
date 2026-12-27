@@ -13,7 +13,7 @@ public class FireHomeActivity extends HomeActivity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (android.os.Build.VERSION.SDK_INT < 26) overridePendingTransition(0, 0);
+        if (FireHome.AMAZON && FireHome.BY_TASK) overridePendingTransition(0, 0);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
