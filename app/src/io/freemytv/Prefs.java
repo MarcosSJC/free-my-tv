@@ -339,6 +339,11 @@ final class Prefs {
 
     static void setAppsHidden(Set<String> pkgs) { put("appsHidden", android.text.TextUtils.join("\n", pkgs)); }
 
+    /** This fork: what the games panel shows: 0 the events, else a table of Standings plus 1. */
+    static int gamesView() { return Math.max(0, Math.min(Standings.TABLES, sp().getInt("gamesView", 0))); }
+
+    static void setGamesView(int view) { sp().edit().putInt("gamesView", view).apply(); }
+
     /** This fork: the games panel's filter, one per line: "League" (their names) and "Team" (ESPN's ids); none for all. */
     static Set<String> gamesFilter(String what) {
         Set<String> out = new java.util.LinkedHashSet<>();

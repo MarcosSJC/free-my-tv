@@ -740,6 +740,12 @@ final class Games {
         return b;
     }
 
+    /** For the standings: a crest or a flag of ESPN's, kept with the games' own. */
+    Bitmap crest(Context app, String id, String url, boolean network) {
+        if (dir == null) dir = app.getCacheDir();
+        return logo(id, url, "", "", network);
+    }
+
     /**
      * This fork: the picture (the crest) of the club's page on Portuguese Wikipedia, as a PNG of 80 px, or null. Its
      * search, for "EC Noroeste" -> "Esporte Clube Noroeste futebol clube", takes the first page whose title holds the
@@ -873,7 +879,7 @@ final class Games {
         }
     }
 
-    private static String fetch(String url) throws IOException {
+    static String fetch(String url) throws IOException {
         return new String(bytes(url), StandardCharsets.UTF_8);
     }
 
