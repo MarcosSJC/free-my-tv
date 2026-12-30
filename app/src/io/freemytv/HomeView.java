@@ -362,6 +362,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String[] gVenues = new String[0];
     private int gCount, gScroll, gVisible;
     /** Where the focus is in the panel: the list, the filter's button or the refresh button. */
+    private static final int G_BLUE = 0xFF0071E3;   // the games card's buttons that open a table (white text on it: 4.7:1)
     private static final int G_LIST = 0, G_FILTER = 1, G_TABLE = 2, G_REFRESH = 3;
     /** This fork: what the panel shows: 0 the events, else a table (Standings) plus 1. Its button turns to the last one. */
     private final Standings standings = Standings.get();
@@ -5482,20 +5483,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             c.drawRoundRect(gamesCard, 30 * k, 30 * k, gAdd);
             c.drawRoundRect(gamesCard, 30 * k, 30 * k, gGlow);
         }
-        // The filter's button over the sky's colors: with a filter on, its red stays red.
+        // The filter's button over the sky's colors: with a filter on, its red stays red. What opens a table is blue.
         // Over a table it turns to the next one, and the button beside it goes back to the events.
         boolean red = !table && games.filtered();
         String word = !table ? Ui.tr("games|Filter") : gView - 1 == Standings.LEAGUE ? Ui.tr("games|Drivers")
                 : gView - 1 == Standings.DRIVERS ? Ui.tr("games|Constructors") : Games.leagueNames().get(0);
         gFilterRect.set(left + 20 * k, top + 17 * k, left + 60 * k + gButton.measureText(word), top + 61 * k);
-        gStatus.setColor(0xFFE0382E);
-        c.drawRoundRect(gFilterRect, 16 * k, 16 * k, red ? gStatus : gRow);
-        gButton.setColor(red ? WHITE : ink);
+        gStatus.setColor(table ? G_BLUE : 0xFFE0382E);
+        c.drawRoundRect(gFilterRect, 16 * k, 16 * k, table || red ? gStatus : gRow);
+        gButton.setColor(table || red ? WHITE : ink);
         c.drawText(word, gFilterRect.centerX(), gFilterRect.centerY() + Ui.halfCap(gButton), gButton);
-        String turn = Ui.tr(table ? "games|Events" : "games|Table");
+        String turn = Ui.tr(table ? "games|Back" : "games|Table");
         gTableRect.set(gFilterRect.right + 12 * k, gFilterRect.top, gFilterRect.right + 52 * k + gButton.measureText(turn), gFilterRect.bottom);
-        c.drawRoundRect(gTableRect, 16 * k, 16 * k, gRow);
-        gButton.setColor(ink);
+        gStatus.setColor(G_BLUE);
+        c.drawRoundRect(gTableRect, 16 * k, 16 * k, table ? gRow : gStatus);
+        gButton.setColor(table ? ink : WHITE);
         c.drawText(turn, gTableRect.centerX(), gTableRect.centerY() + Ui.halfCap(gButton), gButton);
         boolean focused = zone == Z_GAMES && !sheetOpen && !drawerOpen;
         if (focused && gFocus != G_LIST) {
